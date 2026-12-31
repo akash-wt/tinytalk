@@ -1,0 +1,74 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TinyTalk",
+  "version": "0.1.0",
+  "identifier": "io.github.tinytalk",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "macOSPrivateApi": true,
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "TinyTalk",
+        "url": "index.html",
+        "width": 560,
+        "height": 720,
+        "minWidth": 460,
+        "minHeight": 480,
+        "visible": false,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "theme": "Light",
+        "backgroundColor": "#ffffff"
+      },
+      {
+        "label": "overlay",
+        "url": "overlay.html",
+        "width": 440,
+        "height": 90,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "focusable": false,
+        "visibleOnAllWorkspaces": true,
+        "theme": "Light"
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "category": "Productivity",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns"
+    ],
+    "resources": {
+      "resources/en-ru-uk.tzf": "en-ru-uk.tzf",
+      "resources/silero_vad.onnx": "silero_vad.onnx",
+      "../THIRD_PARTY.md": "THIRD_PARTY.md",
+      "resources/tinylid.bin": "tinylid.bin"
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "signingIdentity": "-",
+      "entitlements": "Entitlements.plist"
+    }
+  }
+}

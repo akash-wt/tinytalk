@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TinyTalk</title>
+<link rel="stylesheet" href="style.css">
+<script src="main.js" defer></script>
+</head>
+<body>
+<div class="titlebar" data-tauri-drag-region></div>
+<p id="error" role="alert" hidden></p>
+
+<main id="setup" hidden>
+  <div class="keys" role="img"></div>
+  <h1>Hold these keys and talk</h1>
+  <p class="lead">Your words are typed wherever your cursor is. English is ready, so there are two things left to allow.</p>
+  <div class="steps"><i></i><i></i><i></i><b id="count"></b></div>
+  <div class="step done"><span class="tick"></span><div><h2>English</h2><p>Installed and works offline.</p></div></div>
+  <div class="step" id="mic-step"><span class="tick"></span><div><h2>Microphone</h2><p>So it can hear you. Audio stays on this Mac.</p></div><button id="mic" class="primary">Allow</button><em>Next</em></div>
+  <div class="step" id="type-step"><span class="tick"></span><div><h2>Accessibility</h2><p>So it can type for you in other apps.</p></div><button id="type" class="primary">Allow</button><em>Next</em></div>
+  <footer><button id="later" class="link">Finish later</button></footer>
+</main>
+
+<main id="home" hidden>
+  <button id="resume" class="notice" hidden></button>
+  <div class="keys" role="img"></div>
+  <h1>Hold and talk</h1>
+  <p class="lead">Or tap once to start and again to finish. Esc cancels.</p>
+  <textarea id="try" placeholder="Click here and try it" aria-label="Try dictation"></textarea>
+  <label class="row"><span>I'm speaking</span><select id="language"></select></label>
+  <div id="auto" hidden>
+    <div id="spoken" role="group" aria-label="Languages you speak"></div>
+    <p>Tick the languages you speak. Use one language per dictation.</p>
+  </div>
+  <button class="row" id="add"><span>Add a language</span><svg width="8" height="14" viewBox="0 0 8 14" aria-hidden="true"><path d="M1 1l6 6-6 6"/></svg></button>
+  <label class="row"><span>Shortcut</span><select id="shortcut"></select></label>
+  <label class="row"><span>Open at login</span><input id="autostart" type="checkbox"></label>
+</main>
+
+<main id="languages" hidden>
+  <button id="back" class="link plain">‹ Back</button>
+  <h1>Languages</h1>
+  <input id="search" type="search" aria-label="Search languages" spellcheck="false">
+  <div id="list"></div>
+</main>
+</body>
+</html>

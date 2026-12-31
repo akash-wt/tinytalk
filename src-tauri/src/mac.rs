@@ -1,0 +1,210 @@
+//! macOS permissions and typing into the frontmost app.
+use block2::RcBlock;
+use core_foundation::{
+    base::{CFRange, CFType, CFTypeRef, TCFType},
+    boolean::CFBoolean,
+    dictionary::CFDictionary,
+    string::{CFString, CFStringRef},
+};
+use core_graphics::{
+    event::{CGEvent, CGEventFlags, CGEventTapLocation},
+    event_source::{CGEventSource, CGEventSourceStateID},
+};
+use objc2::runtime::Bool;
+use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
+use std::{ffi::c_void, sync::mpsc::channel, time::Duration};
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> u8;
+    fn AXUIElementCreateSystemWide() -> CFTypeRef;
+    fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
+    fn AXUIElementCopyAttributeValue(element: CFTypeRef, name: CFStringRef, value: *mut CFTypeRef) -> i32;
+    fn AXUIElementSetAttributeValue(element: CFTypeRef, name: CFStringRef, value: CFTypeRef) -> i32;
+    fn AXUIElementCopyParameterizedAttributeValue(element: CFTypeRef, name: CFStringRef, parameter: CFTypeRef, value: *mut CFTypeRef) -> i32;
+    fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> i32;
+    fn AXValueCreate(kind: u32, value: *const c_void) -> CFTypeRef;
+    fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> u8;
+    fn CGEventSourceCounterForEventType(state: i32, event: u32) -> u32;
+}
+
+const RANGE: u32 = 4; // kAXValueTypeCFRange
+
+/// The text field (or whatever else) that has the keyboard, and its app. None if the app doesn't tell.
+fn focused() -> Option<(CFType, i32)> {
+    unsafe {
+        let system = CFType::wrap_under_create_rule(AXUIElementCreateSystemWide());
+        // A hanging app must not hang us.
+        AXUIElementSetMessagingTimeout(system.as_CFTypeRef(), 0.15);
+        let element = attribute(&system, "AXFocusedUIElement")?;
+        let mut pid = 0;
+        AXUIElementGetPid(element.as_CFTypeRef(), &mut pid);
+        Some((element, pid))
+    }
+}
+
+fn attribute(element: &CFType, name: &str) -> Option<CFType> {
+    let mut out: CFTypeRef = std::ptr::null();
+    unsafe {
+        let status = AXUIElementCopyAttributeValue(element.as_CFTypeRef(), CFString::new(name).as_concrete_TypeRef(), &mut out);
+        (status == 0 && !out.is_null()).then(|| CFType::wrap_under_create_rule(out))
+    }
+}
+
+/// Where the cursor is. Two equal places mean that the user didn't go elsewhere in between.
+#[derive(PartialEq)]
+pub struct Place {
+    field: Option<(CFType, i32)>,
+    front: i32,
+    clicks: u32,
+}
+
+// Core Foundation objects may be used from any thread, and this one is only ever compared.
+unsafe impl Send for Place {}
+
+impl Place {
+    pub fn now() -> Place {
+        let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication().map_or(0, |a| a.processIdentifier());
+        // left mouse button, counted by the hardware
+        Place { field: focused(), front, clicks: unsafe { CGEventSourceCounterForEventType(1, 1) } }
+    }
+}
+
+fn selection(field: &CFType) -> Option<CFRange> {
+    let value = attribute(field, "AXSelectedTextRange")?;
+    let mut range = CFRange { location: 0, length: 0 };
+    let ok = unsafe { AXValueGetValue(value.as_CFTypeRef(), RANGE, &mut range as *mut _ as *mut c_void) != 0 };
+    (ok && range.location >= 0).then_some(range)
+}
+
+fn range_value(range: CFRange) -> Option<CFType> {
+    unsafe {
+        let v = AXValueCreate(RANGE, &range as *const _ as *const c_void);
+        (!v.is_null()).then(|| CFType::wrap_under_create_rule(v))
+    }
+}
+
+/// Selects the last `n` UTF-16 units before the cursor. False if the app didn't do it.
+pub fn select_before_cursor(n: usize) -> bool {
+    let Some((field, _)) = focused() else { return false };
+    let Some(now) = selection(&field).filter(|r| r.length == 0 && r.location >= n as isize) else { return false };
+    let (location, length) = (now.location - n as isize, n as isize);
+    let Some(wanted) = range_value(CFRange { location, length }) else { return false };
+    unsafe { AXUIElementSetAttributeValue(field.as_CFTypeRef(), CFString::new("AXSelectedTextRange").as_concrete_TypeRef(), wanted.as_CFTypeRef()) };
+    selection(&field).is_some_and(|r| r.location == location && r.length == length)
+}
+
+/// The last `n` UTF-16 units before the cursor. None if the app doesn't tell.
+pub fn before_cursor(n: usize) -> Option<String> {
+    let (field, _) = focused()?;
+    let range = selection(&field)?;
+    unsafe {
+        let length = range.location.min(n as isize);
+        if length == 0 {
+            return Some(String::new());
+        }
+        let wanted = range_value(CFRange { location: range.location - length, length })?;
+        let mut out: CFTypeRef = std::ptr::null();
+        let name = CFString::new("AXStringForRange");
+        let status = AXUIElementCopyParameterizedAttributeValue(field.as_CFTypeRef(), name.as_concrete_TypeRef(), wanted.as_CFTypeRef(), &mut out);
+        if status != 0 || out.is_null() {
+            return None;
+        }
+        CFType::wrap_under_create_rule(out).downcast::<CFString>().map(|s| s.to_string())
+    }
+}
+
+/// Whether we may type into other apps. `prompt` also adds the app to the list in System Settings.
+pub fn can_type(prompt: bool) -> bool {
+    let key = CFString::new("AXTrustedCheckOptionPrompt");
+    let options = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::from(prompt).as_CFType())]);
+    unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef() as *const _) != 0 }
+}
+
+/// "granted", "denied", or "unknown" (not asked yet).
+pub fn microphone() -> &'static str {
+    let Some(audio) = (unsafe { AVMediaTypeAudio }) else { return "denied" };
+    match unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio) } {
+        AVAuthorizationStatus::Authorized => "granted",
+        AVAuthorizationStatus::NotDetermined => "unknown",
+        _ => "denied",
+    }
+}
+
+/// Shows the system microphone question and waits for the answer. Don't call on the main thread.
+pub fn ask_microphone() -> bool {
+    let Some(audio) = (unsafe { AVMediaTypeAudio }) else { return false };
+    let (tx, rx) = channel();
+    let done = RcBlock::new(move |ok: Bool| {
+        let _ = tx.send(ok.as_bool());
+    });
+    unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(audio, &done) };
+    rx.recv().unwrap_or(false)
+}
+
+/// The user's system languages, such as "hi-IN", most preferred first.
+pub fn preferred_languages() -> Vec<String> {
+    objc2_foundation::NSLocale::preferredLanguages().iter().map(|l| l.to_string()).collect()
+}
+
+/// Types text as keyboard input, leaving the clipboard alone.
+pub fn type_text(text: &str) -> Result<(), String> {
+    let source = CGEventSource::new(CGEventSourceStateID::Private).map_err(|_| "Couldn't type the text.")?;
+    for part in chunks(text, 16) {
+        for down in [true, false] {
+            let e = CGEvent::new_keyboard_event(source.clone(), 0, down).map_err(|_| "Couldn't type the text.")?;
+            // The shortcut's modifier keys may still be held down.
+            e.set_flags(CGEventFlags::CGEventFlagNull);
+            e.set_string(part);
+            e.post(CGEventTapLocation::HID);
+        }
+        std::thread::sleep(Duration::from_millis(6));
+    }
+    Ok(())
+}
+
+/// Presses the delete key `n` times.
+pub fn erase(n: usize) -> Result<(), String> {
+    const DELETE: u16 = 51;
+    let source = CGEventSource::new(CGEventSourceStateID::Private).map_err(|_| "Couldn't type the text.")?;
+    for i in 1..=n {
+        for down in [true, false] {
+            let e = CGEvent::new_keyboard_event(source.clone(), DELETE, down).map_err(|_| "Couldn't type the text.")?;
+            // With Option still held from the shortcut, this would delete whole words.
+            e.set_flags(CGEventFlags::CGEventFlagNull);
+            e.post(CGEventTapLocation::HID);
+        }
+        if i % 8 == 0 || i == n {
+            std::thread::sleep(Duration::from_millis(6));
+        }
+    }
+    Ok(())
+}
+
+/// Splits into pieces of at most `max` UTF-16 units (the system truncates long keyboard events).
+fn chunks(text: &str, max: usize) -> Vec<&str> {
+    let (mut out, mut start, mut units) = (vec![], 0, 0);
+    for (i, c) in text.char_indices() {
+        if units + c.len_utf16() > max {
+            out.push(&text[start..i]);
+            (start, units) = (i, 0);
+        }
+        units += c.len_utf16();
+    }
+    if start < text.len() {
+        out.push(&text[start..]);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn chunks_lose_nothing() {
+        for s in ["", "short", "A longer sentence, with punctuation.", "नमस्ते दुनिया, कैसे हैं आप?", "😀😀😀😀😀😀😀😀😀😀"] {
+            let c = super::chunks(s, 16);
+            assert_eq!(c.concat(), s);
+            assert!(c.iter().all(|p| p.encode_utf16().count() <= 16));
+        }
+    }
+}

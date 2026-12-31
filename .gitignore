@@ -1,0 +1,10 @@
+target/
+src-tauri/gen/
+src-tauri/resources/*.tzf
+src-tauri/resources/*.onnx
+src-tauri/resources/*.bin
+*.gz
+.DS_Store
+design/icons-v*/
+marketing/viral-*.mp4
+marketing/video.mp4
