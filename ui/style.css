@@ -70,3 +70,7 @@ progress { width: 96px; height: 6px; appearance: none; }
 progress::-webkit-progress-bar { background: var(--line); border-radius: 3px; }
 progress::-webkit-progress-value { background: var(--ink); border-radius: 3px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+#permit ol { margin: 22px 0; padding-left: 22px; line-height: 1.5; }
+#permit li { margin: 10px 0; padding-left: 4px; }
+#permit .hint { margin-top: 18px; font-size: 13px; color: var(--mute); }

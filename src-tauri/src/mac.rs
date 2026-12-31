@@ -24,13 +24,14 @@ unsafe extern "C" {
     fn AXUIElementCopyParameterizedAttributeValue(element: CFTypeRef, name: CFStringRef, parameter: CFTypeRef, value: *mut CFTypeRef) -> i32;
     fn AXValueCreate(kind: u32, value: *const c_void) -> CFTypeRef;
     fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> u8;
+    fn CGPreflightPostEventAccess() -> bool;
     fn CGEventSourceCounterForEventType(state: i32, event: u32) -> u32;
 }
 
 const RANGE: u32 = 4; // kAXValueTypeCFRange
 
 /// The text field (or whatever else) in this app that has the keyboard. None if the app doesn't tell.
-fn focused(pid: i32) -> Option<CFType> {
+pub fn focused(pid: i32) -> Option<CFType> {
     unsafe {
         let app = CFType::wrap_under_create_rule(AXUIElementCreateApplication(pid));
         // A hanging app must not hang us.
@@ -189,8 +190,52 @@ pub fn preferred_languages() -> Vec<String> {
     objc2_foundation::NSLocale::preferredLanguages().iter().map(|l| l.to_string()).collect()
 }
 
+/// Puts text at the cursor. Key presses need permission for the whole Mac; with permission for single apps, the app is
+/// asked to insert the text itself. False if it didn't arrive.
+pub fn write(text: &str) -> Result<bool, String> {
+    if unsafe { CGPreflightPostEventAccess() } {
+        return type_text(text).map(|()| true);
+    }
+    let inserted = insert(text);
+    let mut done = inserted == 0 && arrived(text);
+    if !done && inserted != 0 {
+        type_text(text)?;
+        done = arrived(text);
+    }
+    if !done {
+        crate::log(&format!("text did not arrive (insert: {inserted})"));
+    }
+    Ok(done)
+}
+
+/// Replaces the selection. 0, or the system's error number.
+fn insert(text: &str) -> i32 {
+    let Some(field) = Front::now().and_then(|f| focused(f.pid)) else { return -1 };
+    let (name, value) = (CFString::new("AXSelectedText"), CFString::new(text));
+    unsafe { AXUIElementSetAttributeValue(field.as_CFTypeRef(), name.as_concrete_TypeRef(), value.as_CFTypeRef()) }
+}
+
+/// Whether `text` now stands before the cursor. Apps take a moment.
+fn arrived(text: &str) -> bool {
+    let n = text.encode_utf16().count();
+    [0, 20, 40, 80, 160].into_iter().any(|wait| {
+        std::thread::sleep(Duration::from_millis(wait));
+        // The end is enough: some apps change quotes or spaces.
+        before_cursor(n).is_some_and(|t| t.chars().last().is_some_and(|c| c.is_whitespace() || text.ends_with(c)))
+    })
+}
+
+/// Deletes the last `characters` before the cursor, which are `units` UTF-16 units long.
+pub fn delete(characters: usize, units: usize) -> Result<(), String> {
+    if unsafe { CGPreflightPostEventAccess() } {
+        return erase(characters);
+    }
+    if select_before_cursor(units) { insert(""); }
+    Ok(())
+}
+
 /// Types text as keyboard input, leaving the clipboard alone.
-pub fn type_text(text: &str) -> Result<(), String> {
+fn type_text(text: &str) -> Result<(), String> {
     let source = CGEventSource::new(CGEventSourceStateID::Private).map_err(|_| "Couldn't type the text.")?;
     for part in chunks(text, 16) {
         for down in [true, false] {
@@ -206,7 +251,7 @@ pub fn type_text(text: &str) -> Result<(), String> {
 }
 
 /// Presses the delete key `n` times.
-pub fn erase(n: usize) -> Result<(), String> {
+fn erase(n: usize) -> Result<(), String> {
     const DELETE: u16 = 51;
     let source = CGEventSource::new(CGEventSourceStateID::Private).map_err(|_| "Couldn't type the text.")?;
     for i in 1..=n {
@@ -249,4 +294,26 @@ mod tests {
             assert!(c.iter().all(|p| p.encode_utf16().count() <= 16));
         }
     }
+}
+
+/// Lets the meter float above everything, also above apps in full screen.
+pub fn float(window: &tauri::WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior as B};
+    let Ok(w) = window.ns_window() else { return };
+    // Safe: the pointer is this window's, and setup runs on the main thread.
+    let w = unsafe { &*(w as *const NSWindow) };
+    w.setCollectionBehavior(B::CanJoinAllSpaces | B::FullScreenAuxiliary | B::Stationary | B::IgnoresCycle);
+    w.setLevel(25); // like the menu bar's own items
+}
+
+/// For the log: how typing into this app would work.
+pub fn describe(front: &Front) -> String {
+    format!(
+        "{} allowed={} whole-mac={} field={} text={}",
+        front.id.as_deref().unwrap_or("?"),
+        front.allowed(false),
+        unsafe { CGPreflightPostEventAccess() },
+        focused(front.pid).is_some(),
+        before_cursor(1).is_some()
+    )
 }

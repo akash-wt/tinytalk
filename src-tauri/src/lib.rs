@@ -73,6 +73,8 @@ struct App {
     shortcut_error: Mutex<Option<String>>,
     /// The apps we asked permission for since we started (None: for all at once, before macOS 27.3).
     asked: Mutex<HashSet<Option<String>>>,
+    /// The app the window explains the permission for.
+    wanted: Mutex<Option<String>>,
 }
 
 impl App {
@@ -112,6 +114,7 @@ fn get_state(app: AppHandle, state: State<App>) -> Value {
         "microphone": mac::microphone(),
         // Where macOS asks for each app, there is nothing to set up beforehand.
         "typing": mac::asks_per_app() || mac::trusted(None, false),
+        "wanted": *state.wanted.lock(),
         "preferred": mac::preferred_languages(),
         "autostart": app.autolaunch().is_enabled().unwrap_or(false),
     })
@@ -259,8 +262,26 @@ fn allow_microphone() {
 
 #[tauri::command]
 fn allow_typing() {
-    if !mac::trusted(None, true) {
+    if mac::asks_per_app() || !mac::trusted(None, true) {
         open_settings("Privacy_Accessibility");
+    }
+}
+
+#[tauri::command]
+fn dismiss_wanted(state: State<App>) {
+    *state.wanted.lock() = None;
+}
+
+/// Notes what happened in ~/Library/Logs/TinyTalk.log, to find out why typing fails somewhere. Never what was said.
+fn log(line: &str) {
+    use std::io::Write;
+    static FILE: std::sync::LazyLock<Option<Mutex<std::fs::File>>> = std::sync::LazyLock::new(|| {
+        let path = PathBuf::from(std::env::var_os("HOME")?).join("Library/Logs/TinyTalk.log");
+        std::fs::File::create(path).ok().map(Mutex::new)
+    });
+    if let Some(f) = &*FILE {
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let _ = writeln!(f.lock(), "{secs} {line}");
     }
 }
 
@@ -268,14 +289,19 @@ fn allow_typing() {
 fn ask_to_type(app: &AppHandle, front: mac::Front) {
     let app = app.clone();
     std::thread::spawn(move || {
+        // macOS 27.3 shows no question, but this puts us in the list of apps that can be added.
         front.allowed(true);
-        if !mac::asks_per_app() {
+        if mac::asks_per_app() {
+            *app.state::<App>().wanted.lock() = Some(front.name.clone());
+            show_main(&app);
+        } else {
             open_settings("Privacy_Accessibility");
         }
         let asked = Instant::now();
-        while asked.elapsed() < Duration::from_secs(180) {
+        while asked.elapsed() < Duration::from_secs(600) {
             std::thread::sleep(Duration::from_millis(700));
             if front.allowed(false) {
+                *app.state::<App>().wanted.lock() = None;
                 dictation::tell(&app, "note", &format!("Ready to type in {}. Hold your keys and talk.", front.name), 3500);
                 return;
             }
@@ -394,8 +420,6 @@ fn show_main(app: &AppHandle) {
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "macos")]
-    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     let data = app.path().app_data_dir()?;
     std::fs::create_dir_all(&data)?;
     let settings_file = data.join("settings.json");
@@ -427,6 +451,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         last_language: Mutex::default(),
         shortcut_error: Mutex::default(),
         asked: Mutex::default(),
+        wanted: Mutex::default(),
     });
     let _ = app.state::<App>().save();
 
@@ -449,17 +474,26 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .build(app)?;
     if let Some(w) = app.get_webview_window("overlay") {
         let _ = w.set_ignore_cursor_events(true);
+        mac::float(&w);
     }
     let shortcut_ok = register_shortcut(&handle).is_ok();
     preload(&handle);
-    if first_run || !shortcut_ok || mac::microphone() != "granted" || !(mac::asks_per_app() || mac::trusted(None, false)) {
+    #[cfg(feature = "selftest")]
+    {
+        let h = handle.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            dictation::tell(&h, "note", "Self-test", 4000);
+        });
+    }
+    if !cfg!(feature = "selftest") && (first_run || !shortcut_ok || mac::microphone() != "granted" || !(mac::asks_per_app() || mac::trusted(None, false))) {
         show_main(&handle);
     }
     Ok(())
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let mut app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
@@ -473,7 +507,8 @@ pub fn run() {
             cancel_download,
             remove_pack,
             allow_microphone,
-            allow_typing
+            allow_typing,
+            dismiss_wanted
         ])
         .setup(setup)
         .on_window_event(|w, e| {
@@ -484,10 +519,12 @@ pub fn run() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("TinyTalk failed to start")
-        .run(|app, e| {
-            if let tauri::RunEvent::Reopen { .. } = e {
-                show_main(app);
-            }
-        });
+        .expect("TinyTalk failed to start");
+    // Before it runs: windows of an app that turns into a menu bar app later never show above apps in full screen.
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    app.run(|app, e| {
+        if let tauri::RunEvent::Reopen { .. } = e {
+            show_main(app);
+        }
+    });
 }

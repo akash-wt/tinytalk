@@ -7,6 +7,9 @@ description = "Private, offline dictation for Mac"
 [lib]
 name = "tinytalk_lib"
 
+[features]
+selftest = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -28,7 +31,7 @@ libc = "0.2"
 core-graphics = "0.25"
 core-foundation = "0.10"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSRunningApplication", "libc"] }
+objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSRunningApplication", "NSWindow", "NSResponder", "libc"] }
 objc2-av-foundation = "0.3"
 block2 = "0.6"
 objc2-foundation = "0.3"

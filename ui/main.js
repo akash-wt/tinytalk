@@ -32,13 +32,15 @@ async function refresh() {
 function show(next) {
   if (view !== next) scrollTo(0, 0);
   view = next;
-  for (const id of ["setup", "home", "languages"]) $(id).hidden = id !== view;
+  for (const id of ["setup", "home", "languages", "permit"]) $(id).hidden = id !== view;
 }
 
 function render() {
   const mic = state.microphone === "granted";
   const left = !mic + !state.typing;
-  if (view !== "languages") show(left && !later && !state.shortcutError ? "setup" : "home");
+  document.querySelectorAll(".app").forEach((e) => { e.textContent = state.wanted ?? ""; });
+  if (state.wanted) show("permit");
+  else if (view !== "languages") show(left && !later && !state.shortcutError ? "setup" : "home");
   renderKeys();
   if (state.shortcutError) fail(`${state.shortcutError} Choose a different shortcut below.`);
 
@@ -140,6 +142,8 @@ function languageRow(l) {
 
 $("mic").onclick = () => act("allow_microphone");
 $("type").onclick = () => act("allow_typing");
+$("open-permit").onclick = () => act("allow_typing");
+$("skip-permit").onclick = () => act("dismiss_wanted");
 $("later").onclick = () => { later = true; render(); };
 $("resume").onclick = () => { later = false; render(); };
 $("add").onclick = () => { fail(); show("languages"); $("search").focus(); };
@@ -173,5 +177,5 @@ listen("download", async ({ payload: d }) => {
 
 // Permissions are changed in System Settings, so look again when the user comes back.
 window.addEventListener("focus", refresh);
-setInterval(() => { if (state && (state.microphone !== "granted" || !state.typing) && view !== "languages") refresh(); }, 1500);
+setInterval(() => { if (state && (state.microphone !== "granted" || !state.typing || state.wanted) && view !== "languages") refresh(); }, 1500);
 refresh();

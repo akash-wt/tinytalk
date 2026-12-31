@@ -158,11 +158,14 @@ fn run(app: &AppHandle, control: Receiver<Control>) -> Result<Option<String>, St
     }
     // Ask once, before anything is said. Whoever doesn't want it gets the text on the clipboard from then on.
     let front = mac::Front::now();
+    if let Some(f) = &front {
+        crate::log(&format!("start: {}", mac::describe(f)));
+    }
     if let Some(f) = front.as_ref().filter(|f| !f.is_us() && !f.allowed(false)) {
         let key = if mac::asks_per_app() { f.id.clone() } else { None };
         if app.state::<App>().asked.lock().insert(key) {
             crate::ask_to_type(app, f.clone());
-            return Err(format!("Allow TinyTalk to type in {}, then try again.", f.name));
+            return Err(format!("TinyTalk needs your OK to type in {}.", f.name));
         }
     }
     // The microphone opens before the model loads, so the first words are never lost.
@@ -311,6 +314,7 @@ fn run(app: &AppHandle, control: Receiver<Control>) -> Result<Option<String>, St
         Some(t) => t.lock().set(&text)?,
         None => false,
     };
+    crate::log(&format!("end: {}", if typed { "typed" } else { "copied" }));
     if typed {
         Ok(unplugged.then(|| "The microphone was disconnected.".into()))
     } else {

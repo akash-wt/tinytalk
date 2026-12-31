@@ -37,6 +37,20 @@
   <label class="row"><span>Open at login</span><input id="autostart" type="checkbox"></label>
 </main>
 
+<main id="permit" hidden>
+  <h1>Let TinyTalk type in <span class="app"></span></h1>
+  <p class="lead">macOS wants you to choose the apps yourself. You do this once for each app.</p>
+  <ol>
+    <li>Open the settings page with the button below.</li>
+    <li>Click <b>+</b> and choose <b>TinyTalk</b>. It is under Recently Requested, or use Choose App.</li>
+    <li>Click <b>Choose Apps</b> and pick <b class="app"></b>.</li>
+    <li>If there is a menu next to <b class="app"></b>, set it to allow it always.</li>
+  </ol>
+  <button id="open-permit" class="primary">Open the settings page</button>
+  <p class="hint">“Override System Protections” would let it type everywhere, but it also allows control of your whole Mac. TinyTalk doesn't need that.</p>
+  <footer><button id="skip-permit" class="link">Not now, copy my words instead</button></footer>
+</main>
+
 <main id="languages" hidden>
   <button id="back" class="link plain">‹ Back</button>
   <h1>Languages</h1>

@@ -36,7 +36,7 @@ It downloads the latest version, puts it in Applications, and opens it. Run it a
 Allow two things when TinyTalk asks:
 
 - **Microphone**, so it can hear you.
-- **Typing.** On macOS 27.3 or later, macOS asks once for each app you talk into, for example "allow TinyTalk to control Notes". On older versions, switch TinyTalk on in **System Settings > Privacy & Security > Accessibility**. If you don't allow it, your text is copied to the clipboard instead.
+- **Typing.** On macOS 27.3 or later you choose the apps yourself. The first time you talk into an app, TinyTalk shows you how: open **System Settings > Privacy & Security > System & App Protection Override**, click **+**, choose **TinyTalk**, click **Choose Apps**, and pick the app. On older versions, switch TinyTalk on in **Privacy & Security > Accessibility**. If you don't allow it, your text is copied to the clipboard instead.
 
 Then click into any text field, hold **Control + Option + Space**, and talk.
 
@@ -44,7 +44,7 @@ Then click into any text field, hold **Control + Option + Space**, and talk.
 
 | Problem | Fix |
 |---|---|
-| It listens but doesn't type | Press your shortcut again and allow TinyTalk when macOS asks. No question? Look in **System Settings > Privacy & Security > System & App Protection Override** (called **Accessibility** before macOS 27), choose TinyTalk, and add the app you want to type in. |
+| It listens but doesn't type | Add the app you want to type in, as described under [First start](#first-start). Still nothing? Open an issue with the file `~/Library/Logs/TinyTalk.log`. It says which app refused and why, never what you said. |
 | "TinyTalk.app is in use" when updating | Quit TinyTalk from its icon in the menu bar first. |
 | I can't find the app | It has no Dock icon. Look in the menu bar, at the top right of the screen. |
 
@@ -60,6 +60,7 @@ Speak more than one language? Choose **Auto** under "I'm speaking" and tick the 
 
 - Your voice is processed on your Mac. It is never uploaded or saved.
 - While you dictate, TinyTalk reads the few characters just before your cursor, where the app allows it. It uses them to add a missing space and to correct only its own words. They are not saved or sent anywhere.
+- A small log, `~/Library/Logs/TinyTalk.log`, notes which app you dictated into and whether typing worked, never your words. It stays on your Mac and starts over each time TinyTalk opens.
 - macOS shows this in the menu bar, for example "TinyTalk accessed Notes". It should only appear for apps you dictate into.
 
 ## Build from source

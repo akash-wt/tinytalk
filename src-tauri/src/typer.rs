@@ -14,8 +14,10 @@ pub trait Keyboard {
     fn spot(&self) -> Self::Spot;
     /// The last `n` UTF-16 units before the cursor, if the app tells.
     fn before_cursor(&self, n: usize) -> Option<String>;
-    fn write(&self, text: &str) -> Result<(), String>;
-    fn erase(&self, characters: usize) -> Result<(), String>;
+    /// False if the app didn't take it.
+    fn write(&self, text: &str) -> Result<bool, String>;
+    /// Deletes this many characters, which are `units` UTF-16 units long.
+    fn erase(&self, characters: usize, units: usize) -> Result<(), String>;
     /// Selects the last `n` UTF-16 units before the cursor, so that writing replaces them. False if the app can't.
     fn select(&self, n: usize) -> bool;
 }
@@ -38,11 +40,11 @@ impl Keyboard for Mac {
     fn before_cursor(&self, n: usize) -> Option<String> {
         if us() { None } else { mac::before_cursor(n) }
     }
-    fn write(&self, text: &str) -> Result<(), String> {
-        if us() { self.0.emit_to("main", "type", (0, text)).map_err(|e| e.to_string()) } else { mac::type_text(text) }
+    fn write(&self, text: &str) -> Result<bool, String> {
+        if us() { self.0.emit_to("main", "type", (0, text)).map(|()| true).map_err(|e| e.to_string()) } else { mac::write(text) }
     }
-    fn erase(&self, characters: usize) -> Result<(), String> {
-        if us() { self.0.emit_to("main", "type", (characters, "")).map_err(|e| e.to_string()) } else { mac::erase(characters) }
+    fn erase(&self, characters: usize, units: usize) -> Result<(), String> {
+        if us() { self.0.emit_to("main", "type", (characters, "")).map_err(|e| e.to_string()) } else { mac::delete(characters, units) }
     }
     fn select(&self, n: usize) -> bool {
         !us() && mac::select_before_cursor(n)
@@ -58,11 +60,13 @@ pub struct Typer<K: Keyboard> {
     spot: Option<K::Spot>,
     /// Goes before the first word when the cursor stood right behind another one.
     lead: &'static str,
+    /// The app doesn't take text from us.
+    refused: bool,
 }
 
 impl<K: Keyboard> Typer<K> {
     pub fn new(keyboard: K) -> Self {
-        Typer { keyboard, typed: String::new(), floor: 0, spot: None, lead: "" }
+        Typer { keyboard, typed: String::new(), floor: 0, spot: None, lead: "", refused: false }
     }
 
     /// Makes the text on screen read `text`, changing as little as possible. False if the app now in front may not be
@@ -72,7 +76,7 @@ impl<K: Keyboard> Typer<K> {
         if text.is_empty() || self.typed.strip_prefix(self.lead).is_some_and(|t| t.starts_with(text)) {
             return Ok(true);
         }
-        if !self.keyboard.allowed() {
+        if self.refused || !self.keyboard.allowed() {
             return Ok(false);
         }
         let spot = self.keyboard.spot();
@@ -88,14 +92,17 @@ impl<K: Keyboard> Typer<K> {
         let old = &self.typed[keep..];
         let new = &text[keep..];
         if old.is_empty() || (keep >= self.floor && self.remove(old, !new.is_empty())?) {
-            self.keyboard.write(new)?;
+            self.refused = !self.keyboard.write(new)?;
         } else {
             // What is there stays there; go on after it.
-            self.keyboard.write(rest(&self.typed, &text))?;
+            let rest = rest(&self.typed, &text);
+            self.refused = !rest.is_empty() && !self.keyboard.write(rest)?;
             self.floor = text.len();
         }
-        self.typed = text;
-        Ok(true)
+        if !self.refused {
+            self.typed = text;
+        }
+        Ok(!self.refused)
     }
 
     /// Takes everything back that can be taken back.
@@ -135,10 +142,10 @@ impl<K: Keyboard> Typer<K> {
                 return Ok(false);
             }
             if !replaced {
-                self.keyboard.erase(1)?;
+                self.keyboard.erase(1, old.encode_utf16().count())?;
             }
         } else {
-            self.keyboard.erase(n)?;
+            self.keyboard.erase(n, old.encode_utf16().count())?;
         }
         Ok(true)
     }
@@ -233,12 +240,12 @@ mod tests {
             let count = s.chars().count();
             (!self.silent).then(|| s.chars().skip(count.saturating_sub(n)).collect())
         }
-        fn write(&self, text: &str) -> Result<(), String> {
-            self.erase(self.selected.take())?;
+        fn write(&self, text: &str) -> Result<bool, String> {
+            self.erase(self.selected.take(), 0)?;
             self.screen.borrow_mut().push_str(text);
-            Ok(())
+            Ok(true)
         }
-        fn erase(&self, n: usize) -> Result<(), String> {
+        fn erase(&self, n: usize, _: usize) -> Result<(), String> {
             let n = self.selected.take().max(n);
             (0..n).for_each(|_| assert!(self.screen.borrow_mut().pop().is_some(), "erased too much"));
             Ok(())
