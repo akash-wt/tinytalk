@@ -11,6 +11,7 @@ use core_graphics::{
     event_source::{CGEventSource, CGEventSourceStateID},
 };
 use objc2::runtime::Bool;
+use parking_lot::Mutex;
 use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
 use std::{ffi::c_void, sync::mpsc::channel, time::Duration};
 
@@ -190,52 +191,148 @@ pub fn preferred_languages() -> Vec<String> {
     objc2_foundation::NSLocale::preferredLanguages().iter().map(|l| l.to_string()).collect()
 }
 
+/// The way of typing that worked last, and in which app.
+static ROUTE: Mutex<Option<(i32, Route)>> = Mutex::new(None);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Route {
+    /// The app inserts the text itself.
+    Insert,
+    /// The same, but the app leaves the cursor where it was, so we move it.
+    InsertAndMove,
+    /// Key presses, as from a keyboard.
+    Keys,
+    /// Key presses sent straight to the app.
+    KeysToApp,
+}
+
+/// What a text field holds, to see whether typing changed it. Never logged or kept.
+#[derive(PartialEq)]
+struct Content {
+    text: Option<String>,
+    cursor: Option<isize>,
+}
+
+fn content(field: &CFType) -> Content {
+    let text = attribute(field, "AXValue").and_then(|v| v.downcast::<CFString>()).map(|s| s.to_string());
+    Content { text, cursor: selection(field).map(|r| r.location) }
+}
+
 /// Puts text at the cursor. Key presses need permission for the whole Mac; with permission for single apps, the app is
-/// asked to insert the text itself. False if it didn't arrive.
+/// asked to insert the text itself. Some apps say yes and do nothing, so this looks at the result and tries other ways.
+/// False if the text didn't arrive.
 pub fn write(text: &str) -> Result<bool, String> {
+    if text.is_empty() {
+        return Ok(true);
+    }
     if unsafe { CGPreflightPostEventAccess() } {
-        return type_text(text).map(|()| true);
+        return type_text(text, None).map(|()| true);
     }
-    let inserted = insert(text);
-    let mut done = inserted == 0 && arrived(text);
-    if !done && inserted != 0 {
-        type_text(text)?;
-        done = arrived(text);
+    let Some(front) = Front::now() else { return Ok(false) };
+    let known = ROUTE.lock().filter(|(pid, _)| *pid == front.pid).map(|(_, r)| r);
+    let Some(field) = focused(front.pid) else { return Ok(false) };
+    let before = content(&field);
+    let mut status = 0;
+    if !matches!(known, Some(Route::Keys | Route::KeysToApp)) {
+        status = insert(text)?;
+        if status == 0 {
+            // Before trying another way, be sure that this one isn't just slow: the text would appear twice.
+            if let Some(route) = landed(&field, &before, text, if known.is_some() { 300 } else { 900 }) {
+                return Ok(worked(front.pid, known, route));
+            }
+            if before.text.is_none() && before.cursor.is_none() {
+                return Ok(worked(front.pid, known, Route::Insert)); // the app doesn't tell; believe it
+            }
+        }
     }
-    if !done {
-        crate::log(&format!("text did not arrive (insert: {inserted})"));
+    for route in [Route::Keys, Route::KeysToApp] {
+        if known.is_some_and(|k| k != route && matches!(k, Route::Keys | Route::KeysToApp)) {
+            continue;
+        }
+        type_text(text, (route == Route::KeysToApp).then_some(front.pid))?;
+        if landed(&field, &before, text, 600).is_some() {
+            return Ok(worked(front.pid, known, route));
+        }
     }
-    Ok(done)
+    *ROUTE.lock() = None;
+    let same = content(&field) == before;
+    crate::log(&format!("text did not arrive (insert: {status}, readable: {}, unchanged: {same})", before.text.is_some()));
+    Ok(false)
+}
+
+fn worked(pid: i32, known: Option<Route>, route: Route) -> bool {
+    if known != Some(route) {
+        crate::log(&format!("typing works through {route:?}"));
+        *ROUTE.lock() = Some((pid, route));
+    }
+    true
+}
+
+/// Waits for `text` to show up in the field, and puts the cursor behind it if the app didn't.
+fn landed(field: &CFType, before: &Content, text: &str, patience: u64) -> Option<Route> {
+    let units = text.encode_utf16().count() as isize;
+    let mut waited = 0;
+    loop {
+        let now = content(field);
+        if now != *before {
+            let (Some(old), Some(new)) = (before.cursor, now.cursor) else { return Some(Route::Insert) };
+            if new != old {
+                return Some(Route::Insert);
+            }
+            // New text, but the cursor stands still. Give the app a moment to move it.
+            if waited >= 60 {
+                let place = range_value(CFRange { location: old + units, length: 0 })?;
+                let name = CFString::new("AXSelectedTextRange");
+                unsafe { AXUIElementSetAttributeValue(field.as_CFTypeRef(), name.as_concrete_TypeRef(), place.as_CFTypeRef()) };
+                return Some(Route::InsertAndMove);
+            }
+        }
+        if waited >= patience {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        waited += 20;
+    }
 }
 
 /// Replaces the selection. 0, or the system's error number.
-fn insert(text: &str) -> i32 {
-    let Some(field) = Front::now().and_then(|f| focused(f.pid)) else { return -1 };
+fn insert(text: &str) -> Result<i32, String> {
+    let Some(field) = Front::now().and_then(|f| focused(f.pid)) else { return Ok(-1) };
     let (name, value) = (CFString::new("AXSelectedText"), CFString::new(text));
-    unsafe { AXUIElementSetAttributeValue(field.as_CFTypeRef(), name.as_concrete_TypeRef(), value.as_CFTypeRef()) }
-}
-
-/// Whether `text` now stands before the cursor. Apps take a moment.
-fn arrived(text: &str) -> bool {
-    let n = text.encode_utf16().count();
-    [0, 20, 40, 80, 160].into_iter().any(|wait| {
-        std::thread::sleep(Duration::from_millis(wait));
-        // The end is enough: some apps change quotes or spaces.
-        before_cursor(n).is_some_and(|t| t.chars().last().is_some_and(|c| c.is_whitespace() || text.ends_with(c)))
-    })
+    Ok(unsafe { AXUIElementSetAttributeValue(field.as_CFTypeRef(), name.as_concrete_TypeRef(), value.as_CFTypeRef()) })
 }
 
 /// Deletes the last `characters` before the cursor, which are `units` UTF-16 units long.
 pub fn delete(characters: usize, units: usize) -> Result<(), String> {
     if unsafe { CGPreflightPostEventAccess() } {
-        return erase(characters);
+        return erase(characters, None);
     }
-    if select_before_cursor(units) { insert(""); }
+    let Some(front) = Front::now() else { return Ok(()) };
+    let Some(field) = focused(front.pid) else { return Ok(()) };
+    let cursor = selection(&field).map(|r| r.location);
+    let route = ROUTE.lock().filter(|(pid, _)| *pid == front.pid).map(|(_, r)| r);
+    match route {
+        Some(Route::Keys) => erase(characters, None)?,
+        Some(Route::KeysToApp) => erase(characters, Some(front.pid))?,
+        _ => {
+            if select_before_cursor(units) {
+                insert("")?;
+            }
+        }
+    }
+    // Wait until it is gone, or the next text could be mistaken for this change.
+    let Some(target) = cursor.map(|c| c - units as isize) else { return Ok(()) };
+    for _ in 0..20 {
+        if selection(&field).is_some_and(|r| r.location == target && r.length == 0) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     Ok(())
 }
 
 /// Types text as keyboard input, leaving the clipboard alone.
-fn type_text(text: &str) -> Result<(), String> {
+fn type_text(text: &str, to: Option<i32>) -> Result<(), String> {
     let source = CGEventSource::new(CGEventSourceStateID::Private).map_err(|_| "Couldn't type the text.")?;
     for part in chunks(text, 16) {
         for down in [true, false] {
@@ -243,15 +340,22 @@ fn type_text(text: &str) -> Result<(), String> {
             // The shortcut's modifier keys may still be held down.
             e.set_flags(CGEventFlags::CGEventFlagNull);
             e.set_string(part);
-            e.post(CGEventTapLocation::HID);
+            post(&e, to);
         }
         std::thread::sleep(Duration::from_millis(6));
     }
     Ok(())
 }
 
+fn post(e: &CGEvent, to: Option<i32>) {
+    match to {
+        Some(pid) => e.post_to_pid(pid),
+        None => e.post(CGEventTapLocation::HID),
+    }
+}
+
 /// Presses the delete key `n` times.
-fn erase(n: usize) -> Result<(), String> {
+fn erase(n: usize, to: Option<i32>) -> Result<(), String> {
     const DELETE: u16 = 51;
     let source = CGEventSource::new(CGEventSourceStateID::Private).map_err(|_| "Couldn't type the text.")?;
     for i in 1..=n {
@@ -259,7 +363,7 @@ fn erase(n: usize) -> Result<(), String> {
             let e = CGEvent::new_keyboard_event(source.clone(), DELETE, down).map_err(|_| "Couldn't type the text.")?;
             // With Option still held from the shortcut, this would delete whole words.
             e.set_flags(CGEventFlags::CGEventFlagNull);
-            e.post(CGEventTapLocation::HID);
+            post(&e, to);
         }
         if i % 8 == 0 || i == n {
             std::thread::sleep(Duration::from_millis(6));
