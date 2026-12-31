@@ -10,14 +10,43 @@ Talk, and your Mac types it. Press a shortcut, speak, and the words appear where
 
 ## Install
 
-Needs an Apple Silicon Mac (M1 or newer) with macOS 13 or later.
+You need a Mac with Apple Silicon (M1 or newer) and macOS 13 or later.
 
-1. Download the `.dmg` from [Releases](https://github.com/akash-wt/tinytalk/releases), open it, and drag TinyTalk to Applications.
-2. Open TinyTalk. macOS will warn you, because the app isn't notarized by Apple. Close the warning.
-3. Go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
-4. Allow **Microphone** and **Accessibility** when TinyTalk asks. Accessibility lets it type for you; without it, text is copied to the clipboard.
+> The first download isn't up yet. Until it is, [build it yourself](#build-from-source).
 
-After an update, macOS may ask for these permissions again. If typing stops working, remove TinyTalk from the Accessibility list and add it back.
+### Easiest: one command
+
+Open **Terminal**, paste this, and press Return:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/akash-wt/tinytalk/main/install.sh | sh
+```
+
+It downloads the latest version, puts it in Applications, and opens it. Run it again to update. ([See what it does](install.sh).)
+
+### Or download it yourself
+
+1. Download **TinyTalk.dmg** from [Releases](https://github.com/akash-wt/tinytalk/releases/latest).
+2. Open it and drag **TinyTalk** into **Applications**.
+3. Open TinyTalk. macOS warns you the first time, because the app isn't notarized by Apple. Close the warning.
+4. Go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
+
+### First start
+
+Allow two things when TinyTalk asks:
+
+- **Microphone**, so it can hear you.
+- **Accessibility**, so it can type for you. Without it, your text is copied to the clipboard instead.
+
+Then click into any text field, hold **Control + Option + Space**, and talk.
+
+### If something doesn't work
+
+| Problem | Fix |
+|---|---|
+| It listens but doesn't type | In **System Settings > Privacy & Security > Accessibility**, remove TinyTalk and add it again. This can happen after an update. |
+| "TinyTalk.app is in use" when updating | Quit TinyTalk from its icon in the menu bar first. |
+| I can't find the app | It has no Dock icon. Look in the menu bar, at the top right of the screen. |
 
 ## Use
 
