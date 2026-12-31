@@ -44,7 +44,7 @@ Then click into any text field, hold **Control + Option + Space**, and talk.
 
 | Problem | Fix |
 |---|---|
-| It listens but doesn't type | In **System Settings > Privacy & Security > Accessibility**, remove TinyTalk and add it again. This can happen after an update. |
+| It listens but doesn't type | Accessibility is off, which can happen after an update. Press your shortcut: TinyTalk asks for it and opens the right page. Switch **TinyTalk** on there. |
 | "TinyTalk.app is in use" when updating | Quit TinyTalk from its icon in the menu bar first. |
 | I can't find the app | It has no Dock icon. Look in the menu bar, at the top right of the screen. |
 

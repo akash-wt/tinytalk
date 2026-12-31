@@ -68,29 +68,47 @@ pub fn start(app: &AppHandle) {
             match run(&app, rx) {
                 Ok(None) => (None, 0),
                 Ok(Some(note)) => (Some(("note", note)), 2200),
-                Err(e) => (Some(("error", e)), 3500),
+                Err(e) => (Some(("error", e)), 5000),
             }
         };
         // The shortcut was pressed while this one was finishing.
         if app.state::<App>().restart.swap(false, Ordering::Relaxed) {
             return start(&app);
         }
-        if message.is_none() {
-            let _ = app.emit("dictation", json!({ "state": "idle" }));
-        }
-        if let Some((state, text)) = message {
-            show(&app);
-            let _ = app.emit("dictation", json!({ "state": state, "text": text }));
-            std::thread::sleep(Duration::from_millis(hold));
-            let _ = app.emit("dictation", json!({ "state": "idle" }));
-        }
-        std::thread::sleep(Duration::from_millis(220)); // it shrinks away
-        if LATEST.load(Ordering::Relaxed) == number {
-            if let Some(w) = app.get_webview_window("overlay") {
-                let _ = w.hide();
+        match message {
+            Some((state, text)) => tell_as(&app, number, state, &text, hold),
+            None => {
+                let _ = app.emit("dictation", json!({ "state": "idle" }));
+                hide(&app, number);
             }
         }
     });
+}
+
+/// Shows a message where the meter is, unless a dictation is running.
+pub fn tell(app: &AppHandle, state: &str, text: &str, hold: u64) {
+    if !is_active(app) {
+        tell_as(app, LATEST.fetch_add(1, Ordering::Relaxed) + 1, state, text, hold);
+    }
+}
+
+fn tell_as(app: &AppHandle, number: u64, state: &str, text: &str, hold: u64) {
+    show(app);
+    let _ = app.emit("dictation", json!({ "state": state, "text": text }));
+    std::thread::sleep(Duration::from_millis(hold));
+    if LATEST.load(Ordering::Relaxed) == number {
+        let _ = app.emit("dictation", json!({ "state": "idle" }));
+        hide(app, number);
+    }
+}
+
+fn hide(app: &AppHandle, number: u64) {
+    std::thread::sleep(Duration::from_millis(220)); // it shrinks away
+    if LATEST.load(Ordering::Relaxed) == number {
+        if let Some(w) = app.get_webview_window("overlay") {
+            let _ = w.hide();
+        }
+    }
 }
 
 /// The languages the next dictation can be in: the chosen one, or in Auto the ones the user speaks.
@@ -137,6 +155,11 @@ fn run(app: &AppHandle, control: Receiver<Control>) -> Result<Option<String>, St
         "granted" => {}
         "unknown" if mac::ask_microphone() => return Ok(Some("Microphone is ready. Try again.".into())),
         _ => return Err("Allow the microphone in System Settings.".into()),
+    }
+    // Ask once, before anything is said. Whoever doesn't want it gets the text on the clipboard from then on.
+    if !mac::can_type(false) && !app.state::<App>().asked.swap(true, Ordering::Relaxed) {
+        crate::ask_to_type(app);
+        return Err("Turn on TinyTalk in Accessibility, so it can type.".into());
     }
     // The microphone opens before the model loads, so the first words are never lost.
     let (tx, rx) = channel();
@@ -285,7 +308,7 @@ fn run(app: &AppHandle, control: Receiver<Control>) -> Result<Option<String>, St
         Ok(unplugged.then(|| "The microphone was disconnected.".into()))
     } else {
         copy(&text)?;
-        Ok(Some("Copied. Press ⌘V to paste.".into()))
+        Ok(Some("Accessibility is off. Copied: press ⌘V.".into()))
     }
 }
 
@@ -308,7 +331,7 @@ fn show(app: &AppHandle) {
     if let Some(m) = monitor {
         let k = m.scale_factor();
         let (pos, size) = (m.position().to_logical::<f64>(k), m.size().to_logical::<f64>(k));
-        let _ = w.set_position(LogicalPosition::new(pos.x + (size.width - 440.0) / 2.0, pos.y + size.height - 180.0));
+        let _ = w.set_position(LogicalPosition::new(pos.x + (size.width - 520.0) / 2.0, pos.y + size.height - 180.0));
     }
     let _ = w.show();
 }

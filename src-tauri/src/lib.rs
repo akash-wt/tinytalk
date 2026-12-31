@@ -71,6 +71,9 @@ struct App {
     /// What Auto heard last.
     last_language: Mutex<Option<String>>,
     shortcut_error: Mutex<Option<String>>,
+    /// We asked for the permission to type since the app started, and are waiting for the switch.
+    asked: AtomicBool,
+    waiting: AtomicBool,
 }
 
 impl App {
@@ -255,10 +258,37 @@ fn allow_microphone() {
 }
 
 #[tauri::command]
-fn allow_typing() {
-    if !mac::can_type(true) {
-        open_settings("Privacy_Accessibility");
+fn allow_typing(app: AppHandle) {
+    ask_to_type(&app);
+}
+
+/// Asks for the permission to type, opens the page with the switch, and says when it is on.
+fn ask_to_type(app: &AppHandle) {
+    if mac::can_type(false) {
+        return;
     }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // The switch belongs to one exact build. After an update it can look on without working, so start over.
+        // This only removes our own entry.
+        let id = &app.config().identifier;
+        let _ = std::process::Command::new("/usr/bin/tccutil").args(["reset", "Accessibility", id]).output();
+        mac::can_type(true);
+        open_settings("Privacy_Accessibility");
+        // Only one of these waits at a time.
+        if app.state::<App>().waiting.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let asked = Instant::now();
+        while asked.elapsed() < Duration::from_secs(300) {
+            std::thread::sleep(Duration::from_millis(700));
+            if mac::can_type(false) {
+                dictation::tell(&app, "note", "TinyTalk can type now. Hold your keys and talk.", 3500);
+                break;
+            }
+        }
+        app.state::<App>().waiting.store(false, Ordering::Relaxed);
+    });
 }
 
 fn open_settings(pane: &str) {
@@ -404,6 +434,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         last_text: Mutex::default(),
         last_language: Mutex::default(),
         shortcut_error: Mutex::default(),
+        asked: AtomicBool::default(),
+        waiting: AtomicBool::default(),
     });
     let _ = app.state::<App>().save();
 

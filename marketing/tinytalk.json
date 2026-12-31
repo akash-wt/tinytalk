@@ -1,0 +1,24 @@
+{
+  "about": "Lines for the TinyTalk film. The app's name comes from script.json. Starts snap to the music; the length is a whole number of half bars so it loops.",
+  "bpm": 112,
+  "voices": { "narrator": "af_heart", "nora": "am_michael", "notes": "bf_emma", "chat": "am_puck", "code": "af_bella", "spanish": "em_alex", "hindi": "hm_omega" },
+  "lines": [
+    { "id": "hook",   "voice": "narrator", "at": 0.05,  "speed": 1.08, "text": "You only need three keys." },
+    { "id": "press",  "voice": "narrator", "gap": 0.18, "speed": 1.12, "text": "Hold them, and talk." },
+    { "id": "mail",   "voice": "nora",     "gap": 0.28, "speed": 1.1,  "text": "Hi Nora! Your photos are ready. Want to see them tomorrow?" },
+    { "id": "live",   "voice": "narrator", "gap": 0.15, "speed": 1.1,  "text": "It types while you talk, right at your cursor." },
+    { "id": "notes",  "voice": "notes",    "gap": 0.3,  "speed": 1.1,  "text": "Lemons, oat milk, and a birthday cake." },
+    { "id": "chat",   "voice": "chat",     "gap": 0.45, "speed": 1.05, "text": "I'm outside. Which door is it?" },
+    { "id": "code",   "voice": "code",     "gap": 0.45, "speed": 1.05, "text": "Retry twice, then show the error." },
+    { "id": "any",    "voice": "narrator", "gap": 0.2,  "speed": 1.1,  "text": "In any app." },
+    { "id": "auto",   "voice": "narrator", "gap": 0.25, "speed": 1.12, "text": "Speak a few languages? Tick them, and it works out which one." },
+    { "id": "es",     "voice": "spanish",  "gap": 0.4,  "speed": 1.05, "text": "¿Nos vemos el viernes?" },
+    { "id": "hi",     "voice": "hindi",    "gap": 0.45, "text": "मैं कल घर आ रहा हूँ।" },
+    { "id": "many",   "voice": "narrator", "gap": 0.25, "speed": 1.08, "text": "Seventy-eight languages." },
+    { "id": "wifi",   "voice": "narrator", "gap": 0.7,  "speed": 1.08, "text": "No Wi-Fi? It still works." },
+    { "id": "mac",    "voice": "narrator", "gap": 0.15, "speed": 1.08, "text": "Your voice stays on your Mac." },
+    { "id": "name",   "voice": "narrator", "gap": 0.3,  "speed": 1.05, "text": "Meet {name}." },
+    { "id": "free",   "voice": "narrator", "gap": 0.15, "speed": 1.08, "text": "Free and open source, on GitHub." },
+    { "id": "loop",   "voice": "narrator", "gap": 0.4, "speed": 1.08, "text": "And all those other keys?" }
+  ]
+}

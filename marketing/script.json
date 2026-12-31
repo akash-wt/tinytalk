@@ -1,0 +1,23 @@
+{
+  "name": "TinyTalk",
+  "voices": { "narrator": "af_heart", "user": "am_michael", "hindi": "hf_alpha" },
+  "lines": [
+    { "id": "pain",   "voice": "narrator", "gap": 0.35, "speed": 1.05, "text": "Typing a long message takes ages." },
+    { "id": "sayit",  "voice": "narrator", "gap": 0.15, "speed": 1.05, "text": "So, just say it." },
+    { "id": "demo",   "voice": "user",     "gap": 0.55, "speed": 1.08, "text": "Sorry for the late reply. The draft is ready, and I'd love your thoughts before Friday." },
+    { "id": "letgo",  "voice": "narrator", "gap": 0.35, "speed": 1.05, "text": "Let go, and your words are typed, right where your cursor is." },
+    { "id": "name",   "voice": "narrator", "gap": 0.65, "speed": 1.05, "text": "This is {name}." },
+    { "id": "how",    "voice": "narrator", "gap": 0.3, "speed": 1.05, "text": "Hold the keys while you talk. Or tap to start, and tap to stop." },
+    { "id": "apps",   "voice": "narrator", "gap": 0.6, "speed": 1.05, "text": "It works in any app." },
+    { "id": "app1",   "voice": "narrator", "gap": 0.2, "speed": 1.05, "text": "Your email." },
+    { "id": "app2",   "voice": "narrator", "gap": 0.65, "speed": 1.05, "text": "Your notes." },
+    { "id": "app3",   "voice": "narrator", "gap": 0.65, "speed": 1.05, "text": "Your chats." },
+    { "id": "langs",  "voice": "narrator", "gap": 0.75, "speed": 1.05, "text": "English, Russian and Ukrainian are included, with seventy-eight languages to choose from." },
+    { "id": "hindi",  "voice": "hindi",    "gap": 1.45, "text": "नमस्ते, आज मौसम बहुत अच्छा है।" },
+    { "id": "mac",    "voice": "narrator", "gap": 0.75, "speed": 1.05, "text": "Everything runs on your Mac, even offline." },
+    { "id": "never",  "voice": "narrator", "gap": 0.25, "speed": 1.05, "text": "Your voice is never uploaded." },
+    { "id": "free",   "voice": "narrator", "gap": 0.75, "speed": 1.05, "text": "{name} is free, and open source." },
+    { "id": "github", "voice": "narrator", "gap": 0.25, "speed": 1.05, "text": "Get it on GitHub." }
+  ],
+  "tail": 2.2
+}

@@ -1,0 +1,349 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+:root { --ink: #1f0a12; --mute: #7b6a70; }
+* { box-sizing: border-box; margin: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; }
+body { color: var(--ink); font-family: -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+.fill { position: absolute; inset: 0; }
+canvas { position: absolute; left: 0; top: 0; }
+.e { position: absolute; left: 0; top: 0; }
+/* Keycaps in the style of the icon: a cream top on a peach base. */
+.key { position: absolute; left: 0; top: 0; background: linear-gradient(#fff0e2, #ffd9c4 62%, #e88f7e); box-shadow: 0 .12em .2em #7d0d2c40, inset 0 0 0 .012em #fff9; }
+.key div { position: absolute; left: 8.5%; right: 8.5%; top: 2.5%; bottom: 20%; background: linear-gradient(#fff3e9, #fff); box-shadow: inset 0 0 0 .02em #fff, 0 .05em .1em #c2543c59; display: flex; align-items: center; justify-content: center; font-weight: 650; letter-spacing: -.02em; white-space: nowrap; }
+/* Captions */
+.cap { background: var(--ink); color: #fff; font-weight: 800; letter-spacing: -.035em; line-height: 1.12; text-align: center; border-radius: .34em; padding: .2em .42em .26em; width: max-content; }
+/* App windows */
+.win { background: #fff; border-radius: 38px; overflow: hidden; box-shadow: 0 40px 90px #5a0b2459, 0 0 0 2px #1f0a1214; }
+.bar { position: relative; height: 84px; display: flex; align-items: center; justify-content: center; gap: 14px; border-bottom: 2px solid #1f0a1214; font-size: 32px; font-weight: 650; letter-spacing: -.01em; }
+.bar i { position: absolute; top: 31px; width: 22px; height: 22px; border-radius: 50%; background: #ddd2d0; }
+.bar i:nth-child(1) { left: 30px; } .bar i:nth-child(2) { left: 64px; } .bar i:nth-child(3) { left: 98px; }
+.txt { font-weight: 550; letter-spacing: -.02em; }
+.row { display: flex; align-items: center; gap: 18px; padding: 0 46px; height: 88px; border-bottom: 2px solid #1f0a1214; font-size: 36px; font-weight: 550; }
+.row span { color: var(--mute); font-weight: 450; }
+.bub { width: max-content; max-width: 82%; padding: 24px 34px; border-radius: 40px; font-size: 44px; font-weight: 500; letter-spacing: -.015em; line-height: 1.25; background: #f3eae7; }
+.dark { background: #241018; color: #ffe9dc; }
+.dark .bar { border-color: #ffffff1c; } .dark .bar i { background: #ffffff33; }
+.code { font: 500 40px/1.62 ui-monospace, Menlo, monospace; white-space: pre; }
+.code b { font-weight: 500; }
+.pill { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); display: flex; align-items: center; height: 48px; padding: 0 5px; border-radius: 24px; background: #fff; box-shadow: 0 0 0 1px #0000000f, 0 6px 18px #00000030; }
+.pill svg { flex: none; overflow: visible; } .pill canvas { position: static; height: 40px; }
+.chip { display: inline-flex; align-items: center; border: 2px solid #1f0a1230; border-radius: 99px; background: #fff; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+</style>
+<body>
+<div id="bg" class="fill"></div><div id="cam" class="fill"></div><div id="over" class="fill"></div>
+<script src="tinytalk_cues.js"></script>
+<script>
+let L, C, NAME, W, H, V, D, P, cam, over;
+// ---------- maths ----------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), lerp = (a, b, p) => a + (b - a) * p;
+const out = (x) => 1 - (1 - x) ** 4, inn = (x) => x ** 3, io = (x) => (x < .5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2), lin = (x) => x;
+const at = (t, a, d, f = out) => f(clamp((t - a) / d));
+const pop = (t, a, k = 9, f = 13) => { const x = t - a; return x <= 0 ? 0 : 1 - Math.exp(-k * x) * Math.cos(f * x); };
+const hit = (t, a, k = 7) => (t < a ? 0 : Math.exp(-k * (t - a)));
+const R = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const mix = (a, b, p) => a.map((v, i) => Math.round(lerp(v, b[i], p)));
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+// ---------- dom ----------
+const html = (s, p) => { const d = document.createElement("div"); d.innerHTML = s.trim(); return p.appendChild(d.firstElementChild); };
+const put = (e, { x, y, s = 1, sx = s, sy = s, r = 0, o = 1, pre = "" }) => { e.style.visibility = o < .003 ? "hidden" : ""; e.style.opacity = o; e.style.transform = `${pre} translate(${x}px,${y}px) translate(-50%,-50%) rotate(${r}deg) scale(${Math.max(0, sx)},${Math.max(0, sy)})`; };
+const show = (e, on) => { e.style.display = on ? "" : "none"; return on; };
+const scene = () => html(`<div class="fill"></div>`, cam);
+const paper = (p) => html(`<canvas width="${W}" height="${H}"></canvas>`, p).getContext("2d");
+const HOT = ["#ffb81f", "#ff7a1f", "#e03c1f", "#ff3d72", "#ff9a1a"];
+const ring = (g, t, a, { x, y, r, w = 40, color = "255,255,255", d = .55 }) => { const p = (t - a) / d; if (p <= 0 || p >= 1) return; const q = out(p); g.strokeStyle = `rgba(${color},${1 - p})`; g.lineWidth = w * (1 - p) + 1; g.beginPath(); g.arc(x, y, r * q, 0, 7); g.stroke(); };
+// ---------- voice ----------
+function meter(id) {
+  const env = window.ENV[id], start = L[id].start, v = []; let l = 0;
+  for (let i = 0; i < env.length * 2 + 60; i++) { const g = Math.min(1, Math.sqrt(env[i >> 1] || 0) * 2.3); l += (g - l) * (g > l ? .45 : .14); v.push(l); }
+  return (t) => { const i = (t - start) * 60; return i < 0 ? 0 : lerp(v[Math.floor(i)] ?? 0, v[Math.floor(i) + 1] ?? 0, i % 1); };
+}
+let anyone; // the loudness of whoever is speaking at t
+
+// ---------- keycaps ----------
+function Key(parent, w, h, label, f = .3) {
+  const m = Math.min(w, h), e = html(`<div class="key" style="width:${w}px;height:${h}px;font-size:${m}px;border-radius:${m * .27}px"><div style="border-radius:${m * .22}px"><span style="font-size:${f}em">${label}</span></div></div>`, parent), top = e.firstElementChild;
+  return ({ down = 0, dark = 0, ...p }) => {
+    top.style.top = lerp(2.5, 13, down) + "%"; top.style.bottom = lerp(20, 9.5, down) + "%";
+    top.style.background = dark > 0 ? `linear-gradient(rgb(${mix([255, 243, 233], [255, 200, 46], dark)}),rgb(${mix([255, 255, 255], [255, 143, 31], dark)}))` : "";
+    put(e, p);
+  };
+}
+
+// ---------- the app's own pill: the drawing of ui/overlay.*, driven by the film's clock ----------
+const bez = (a, b, c, d) => (x) => { x = clamp(x); let lo = 0, hi = 1; const f = (p, q, s) => 3 * p * s * (1 - s) ** 2 + 3 * q * s * s * (1 - s) + s ** 3; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; f(a, c, m) < x ? (lo = m) : (hi = m); } return f(b, d, lo); };
+const landing = bez(.2, 1.5, .4, 1), opening = bez(.2, 1.3, .4, 1);
+const RIBBONS = [["#ffd23f", "#ff9a2e", 1.15, 2.1, 1], ["#ff9a2e", "#ff3f6c", 1.6, -2.9, .82], ["#ff5a3d", "#d62bd0", 2.1, 3.8, .6]];
+// segs: [shown, let go, gone]. The app's easing runs from frame to frame, so it is worked out once for the whole film.
+function pillMoves(heardAt, segs) {
+  const FPS = 240, log = []; let level = 0, mouth = .3, busy = 0, phase = 0, loudest = .05, dt = 1 / FPS;
+  const ease = (from, to, speed) => from + (to - from) * (1 - Math.exp(-dt * speed));
+  for (let i = 0; i <= D * FPS; i++) {
+    const t = i / FPS, s = segs.find(([a, , c]) => t >= a && t < c + .2), on = s && t < s[1], work = s && !on, heard = on ? heardAt(t) : 0;
+    if (s && t - s[0] < dt) level = 0;
+    loudest = Math.max(.05, heard, loudest * (1 - dt * .12));
+    const voice = on && heard > .006 ? Math.min(1, (heard / loudest) ** .6) : 0, breath = on ? .1 + .05 * Math.sin(t / .52) : .04;
+    level = ease(level, Math.max(voice, breath), voice > level ? 22 : 7); mouth = ease(mouth, work ? .25 : on ? Math.max(voice, .22) : .35, voice > mouth ? 34 : 15);
+    busy = ease(busy, work ? 1 : 0, 10); phase += dt * (1.1 + level * 1.7); log.push([level, mouth, busy, phase]);
+  }
+  return (t) => { const i = clamp(t * FPS, 0, log.length - 2), k = Math.floor(i), s = segs.find(([a, , c]) => t >= a && t < c + .2); return { s, v: log[k].map((x, n) => lerp(x, log[k + 1][n], i - k)) }; };
+}
+let pills = 0;
+function Pill(parent, moves) {
+  const n = "p" + pills++, K = 6, WW = 96, HH = 40;
+  const e = html(`<div class="e" style="width:0;height:0"><div class="pill"><svg width="38" height="38" viewBox="160 190 704 704"><defs><linearGradient id="${n}s" x1="0" y1="0" x2=".5" y2="1"><stop offset="0" stop-color="#ffc62e"/><stop offset=".5" stop-color="#ff8420"/><stop offset="1" stop-color="#f4305f"/></linearGradient><linearGradient id="${n}t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffeedd"/><stop offset="1" stop-color="#fff"/></linearGradient><linearGradient id="${n}i" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8a0f22"/><stop offset="1" stop-color="#d02a1c"/></linearGradient><clipPath id="${n}l"><path class="mouth"/></clipPath></defs><path d="M512 240C812 240 830 243 830 540S812 840 512 840 194 837 194 540 212 240 512 240Z" fill="url(#${n}s)"/><g class="top"><path d="M512 226C760 226 774 228 774 462S760 698 512 698 250 695 250 462 264 226 512 226Z" fill="url(#${n}t)"/><path class="mouth" fill="url(#${n}i)"/><g clip-path="url(#${n}l)"><ellipse cx="512" cy="612" rx="140" ry="100" fill="#ff6f60"/><path d="M320 320H704V404C704 426 676 428 650 431 558 444 466 444 374 431 348 428 320 426 320 404Z" fill="#fff"/></g></g></svg><canvas width="${WW * K}" height="${HH * K}"></canvas></div></div>`, parent);
+  const pill = e.firstElementChild, key = pill.firstElementChild, top = key.querySelector(".top"), mouths = key.querySelectorAll(".mouth"), tongue = key.querySelector("ellipse"), canvas = pill.lastElementChild, g = canvas.getContext("2d");
+  return (t, { x, y, s, still }) => {
+    const { s: seg, v: [level, mouth, busy, phase] } = moves(t); if (!seg) { put(e, { x: 0, y: 0, o: 0 }); return; }
+    const u = t - seg[0], l = still ? 1 : landing(u / .42), o = still ? 1 : opening((u - .12) / .5), z = still ? 0 : at(t, seg[2], .2, (p) => p * p), k = lerp(lerp(.5, 1, l), .7, z);
+    put(e, { x, y: y + ((1 - l) * 22 + z * 12) * s, s: s * k, o: clamp(l) * (1 - z) });
+    canvas.style.width = Math.max(0, WW * o) + "px"; canvas.style.margin = `0 ${Math.max(0, 9 * o)}px 0 ${Math.max(0, 5 * o)}px`; canvas.style.opacity = clamp(o);
+    const bottom = 455 + 165 * mouth, corner = 412 + 122 * mouth, d = `M330 392C330 362 352 350 380 357 466 376 558 376 644 357 672 350 694 362 694 392 694 ${corner} 618 ${bottom} 512 ${bottom} 406 ${bottom} 330 ${corner} 330 392Z`;
+    mouths.forEach((m) => m.setAttribute("d", d)); tongue.setAttribute("cy", 500 + 125 * mouth);
+    top.setAttribute("transform", `translate(0 ${mouth * 30})`); key.style.transform = `rotate(${Math.sin(t / .34) * (1.5 + level * 5)}deg) scale(${1 + level * .07})`;
+    g.setTransform(K, 0, 0, K, 0, 0); g.clearRect(0, 0, WW, HH); g.globalCompositeOperation = "multiply"; g.globalAlpha = .8;
+    RIBBONS.forEach(([from, to, waves, speed, height], n) => {
+      const fill = g.createLinearGradient(0, 0, WW, 0); fill.addColorStop(0, from); fill.addColorStop(1, to); g.fillStyle = fill; g.beginPath();
+      for (const side of [1, -1]) for (let i = 0; i <= WW; i++) {
+        const x = side > 0 ? i : WW - i, u = x / WW, ends = Math.max(0, Math.sin(Math.PI * u)) ** 1.6, talk = level * height * 13 * Math.sin(2 * Math.PI * waves * u + phase * speed + n);
+        const run = busy * 9 * Math.exp(-(((u - (((t - seg[1]) / .9 + n * .06) % 1.4) + .2) / .11) ** 2)), thick = 1.1 + ends * (level * 5 * (1.2 - height * .5) + .5) + run;
+        g.lineTo(x, HH / 2 + ends * talk * (1 - busy) + side * thick * Math.min(1, ends * 4));
+      }
+      g.fill();
+    });
+  };
+}
+
+// ---------- the film ----------
+const draw = [];
+// Where the typing happens. Every app gives its caret position for each number of letters shown.
+const PEN = "#ff3d72";
+function Typed(el, text, points, size, whole) {
+  // points: [time, letters shown], joined by straight lines. `whole` reveals complete words (needed for joined scripts).
+  el.textContent = text;
+  const node = el.firstChild, spots = [], base = el.closest(".win").getBoundingClientRect();
+  for (let i = 0; i <= text.length; i++) { const r = document.createRange(); r.setStart(node, Math.max(0, i - 1)); r.setEnd(node, Math.max(1, i)); const all = r.getClientRects(), b = all[all.length - 1] ?? { left: 0, right: 0, top: 0, bottom: 0 }; spots.push({ x: (i ? b.right : b.left) - base.left + size * .05, y: (b.top + b.bottom) / 2 - base.top }); }
+  const count = (t) => { let n = 0; for (let i = 0; i < points.length; i++) { const [a, v] = points[i], q = points[i + 1]; if (t < a) break; n = q && t < q[0] ? lerp(v, q[1], (t - a) / (q[0] - a)) : v; } n = Math.floor(n + .001); if (whole) while (n > 0 && n < text.length && text[n] !== " ") n--; return n; };
+  el.innerHTML = `<span></span><span style="color:${PEN}"></span><span style="visibility:hidden"></span>`;
+  const [a, b, c] = el.children;
+  return { draw(t) { const n = count(t), old = Math.min(n, count(t - .22)); a.textContent = text.slice(0, old); b.textContent = text.slice(old, n); c.textContent = text.slice(n); }, spot: (t) => spots[count(t)] };
+}
+// Each word is typed within a tenth of a second of being said.
+const live = (text, times) => { const p = []; let n = 0; text.split(" ").forEach((w, i) => { p.push([times[i], n]); n += w.length + (i < times.length - 1 ? 1 : 0); p.push([times[i] + Math.min(.13, w.length * .02), n]); }); return p; };
+
+function build() {
+  const speak = Object.fromEntries(Object.keys(L).map((k) => [k, meter(k)]));
+  anyone = (t) => Math.max(...Object.values(speak).map((f) => f(t)));
+  const raw = Object.fromEntries(Object.keys(L).map((k) => [k, (t) => { const i = (t - L[k].start) * 30, e = window.ENV[k]; return i < 0 ? 0 : lerp(e[Math.floor(i)] ?? 0, e[Math.floor(i) + 1] ?? 0, i % 1); }]));
+  const heard = (t) => Math.max(...Object.values(raw).map((f) => f(t)));
+  const narr = (t) => Math.max(...["hook", "press", "live", "any", "auto", "many", "wifi", "mac", "name", "free", "loop"].map((k) => speak[k](t)));
+
+  { // Colour: sunny to hot, a night flight in the middle, and round again.
+    const bg = document.getElementById("bg"), keys = [[-1, "#ffd43a", "#ff9a1a"], [C.press, "#ffc22e", "#ff7a2a"], [C.notes.from, "#ff9a2a", "#ff4a5e"], [C.chat.from, "#ff6a4a", "#ff2f6e"], [C.code.from, "#ffb52e", "#ff5a2a"], [C.auto, "#ffe9d6", "#ffc9a8"], [C.es.from, "#ffc22e", "#ff6a2a"], [C.hi.from, "#ff7a3a", "#ff2f6e"], [C.many, "#ffd43a", "#ffa01f"], [C.wifi, "#2b0f1c", "#4a1428"], [C.mac, "#ff8a2a", "#ff3d68"], [C.name, "#ffd84a", "#ffa21f"], [D + 1, "#ffd43a", "#ff9a1a"]].map(([t, a, b]) => [t, hex(a), hex(b)]);
+    draw.push((t) => {
+      let i = 0; while (i + 1 < keys.length && t >= keys[i + 1][0]) i++;
+      const now = keys[i], prev = keys[Math.max(0, i - 1)], p = at(t, now[0], .4, io), a = mix(prev[1], now[1], p), b = mix(prev[2], now[2], p), u = t / D * 6.283;
+      bg.style.background = `radial-gradient(circle at ${50 + 38 * Math.cos(u * 2)}% ${22 + 14 * Math.sin(u * 3)}%, rgba(255,255,255,${lerp(.42, .06, now[0] === C.wifi ? p : prev[0] === C.wifi ? 1 - p : 0)}), transparent 55%), linear-gradient(${165 + 14 * Math.sin(u)}deg, rgb(${a}), rgb(${b}))`;
+    });
+  }
+
+  // 1. A wall of keys. All but three leave; at the end they come back, which is where the film begins again.
+  const shrink = (t) => at(t, C.press + .55, .45, io);
+  const trioAt = (p, k) => { // big in the middle (p = 0), then small beside the pill (p = 1)
+    const big = P.trio[k], u = 86, small = [[P.ctl - 320, 0], [P.ctl - 226, 0], [P.ctl - 58, 0]][k];
+    return { x: lerp(big[0], small[0], p), y: lerp(big[1], P.ctly, p), s: lerp(1, u / 300, p) };
+  };
+  {
+    const S = scene(); S.style.perspective = "1600px";
+    const cols = V ? 6 : 11, rows = V ? 11 : 7, u = V ? 190 : 184, cx = P.wall[0], cy = P.wall[1], names = [..."QWERTYUIOPASDFGHJKLZXCVBNM1234567890", "esc", "tab", "⌘", "⇧", "⌫", "↩", "fn", "F5", "?", "!", ",", ";", "←", "→", "↑", "⇪"];
+    const items = [], mid = Math.floor(rows / 2), c0 = V ? 1 : 3;
+    const taken = V ? [[mid, 1], [mid, 2], [mid + 1, 1], [mid + 1, 2], [mid + 1, 3], [mid + 1, 4]] : [[mid, 3], [mid, 4], [mid, 5], [mid, 6], [mid, 7]];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (!taken.some(([a, b]) => a === r && b === c)) { const n = items.length; items.push({ x: cx + (c - (cols - 1) / 2) * u, y: cy + (r - mid) * u, n, k: Key(S, u * .95, u * .95, names[Math.floor(R(n + 3) * names.length)], .34) }); }
+    const slot = (r, c) => [cx + (c - (cols - 1) / 2) * u, cy + (r - mid) * u];
+    const homes = V ? [slot(mid, 1), slot(mid, 2), slot(mid + 1, 2.5)] : [slot(mid, 3), slot(mid, 4), slot(mid, 6)], hs = u * .95 / 300;
+    draw.push((t) => {
+      const q = t >= C.loop ? t - D : t; if (!show(S, q < C.burst + .9)) return;
+      items.forEach(({ x, y, n, k }) => {
+        const back = C.loop - D + .34 + R(n + 9) * (D - C.loop - .74), i = at(q, back, .34, (p) => 1 - (1 - p) ** 3), land = hit(q, back + .3, 12) * Math.cos((q - back - .3) * 30);
+        const early = [0.02, .16, .3, .42].map((a, j) => (n % 17 === j * 4 + 1 ? hit(q, a, 9) * Math.sin(clamp((q - a) / .2) * 3.14) : 0)).reduce((a, b) => a + b, 0) + .12 * Math.max(0, Math.sin(q * 9 + n * 1.7)) * clamp(q / .3 + .4); // restless
+        const v = Math.max(0, q - C.burst - .05 * R(n + 1)), dx = x - cx, dy = y - cy, z = 1500 * v * (1.1 + R(n + 2) * 1.6);
+        const o = i <= 0 ? 0 : v > .85 ? 0 : 1;
+        k({ x: 0, y: 0, down: Math.max(0, land) * .8, s: 1, r: (R(n + 4) - .5) * (900 * v + (1 - i) * 300), o, pre: `translate3d(${x + dx * v * 3.4}px,${y + dy * v * 3 - 500 * v + 2600 * v * v}px,${z + (1 - i) * 1300 + early * 150}px) rotateX(${(R(n + 6) - .5) * 700 * v}deg)` });
+      });
+    });
+    // The three that stay.
+    const K = scene(); K.style.zIndex = 1; const keys = [Key(K, 300, 300, "⌃", .42), Key(K, 300, 300, "⌥", .42), Key(K, 820, 300, "space", .3)];
+    const segs = [[C.press, C.mail.up], ...[C.notes, C.chat, C.code, C.es, C.hi].map((s) => [s.down, s.up])];
+    draw.push((t) => {
+      const q = t >= C.loop ? t - D : t, away = at(t, C.many - .1, .3, inn), fly = [.9, 1.0, .75].map((d) => at(q, C.loop - D + d * .8, .35, io));
+      if (!show(K, q < 0 || t < C.many + .25)) return;
+      const home = at(q, C.burst + .02, C.trio - C.burst - .02, inn), small = shrink(t), slam = hit(t, C.trio, 8) * Math.cos((t - C.trio) * 26);
+      const held = q < 0 ? 0 : Math.max(...segs.map(([a, b]) => at(t, a, .07) * (1 - at(t, b, .1))));
+      keys.forEach((k, i) => { const p = trioAt(small, i), wob = q >= 0 && q < C.burst ? .02 * Math.sin(q * 40 + i) : 0; if (q < 0) { k({ x: homes[i][0], y: homes[i][1] + (1 - fly[i]) * 1500, s: hs, r: (1 - fly[i]) * 60, o: fly[i] > 0 ? 1 : 0 }); return; }
+        k({ x: lerp(homes[i][0], p.x, home), y: lerp(homes[i][1], p.y, home) + away * 400, sx: (lerp(hs, p.s, home) + wob) * (1 + .12 * slam), sy: (lerp(hs, p.s, home) + wob) * (1 - .12 * slam) * (1 - .04 * held), r: home > 0 && home < 1 ? Math.sin(home * 3.14) * (i - 1) * 18 : 0, down: held, dark: Math.max(held, .0) }); });
+    });
+  }
+
+  // 2. The apps.
+  const back = paper(cam), apps = [], [WW, WH] = P.win, TX = P.text;
+  const App = (seg, body, { text = L[seg.id].text, points, dark, title, whole, size = TX } = {}) => {
+    const S = scene(); S.style.perspective = "2000px";
+    const w = html(`<div class="e win ${dark ? "dark" : ""}" style="width:${WW}px;height:${WH}px"><div class="bar"><i></i><i></i><i></i><span class="t">${title}</span></div>${body}</div>`, S);
+    const ty = Typed(w.querySelector(".type"), text, points ?? live(text, seg.words), size, whole);
+    const a = { seg, w, S, ty, size, z: () => 0 };
+    const eased = (t) => { let x = 0, y = 0; for (let k = 0; k < 48; k++) { const s = ty.spot(t - k * .009); x += s.x / 48; y += s.y / 48; } return { x, y }; };
+    a.pose = (t) => { const p = a.z(t), z = 1 + (V ? .3 : .5) * p, c = eased(t), hx = P.dock[0] + (c.x - WW / 2), hy = P.dock[1] + (c.y - WH / 2); return { z, x: lerp(hx, P.focus[0], p) - (c.x - WW / 2) * z, y: lerp(hy, P.focus[1], p) - (c.y - WH / 2) * z }; };
+    a.caret = (t) => { const p = a.pose(t), s = ty.spot(t); return { x: p.x + (s.x - WW / 2) * p.z, y: p.y + (s.y - WH / 2) * p.z, h: size * 1.16 * p.z }; };
+    draw.push((t) => {
+      if (!show(S, t >= seg.from && t < seg.to + (seg === C.code ? 0 : .4))) return; // the code window turns into one of the four
+      const i = pop(t, seg.from, 7.5, 6.5), z = at(t, seg.to, .34, inn), p = a.pose(t); ty.draw(t); w.querySelector(".t").style.opacity = 1 - a.z(t);
+      put(w, { x: 0, y: 0, s: p.z * (1 + .006 * anyone(t)), o: clamp((t - seg.from) / .1) * (1 - clamp((t - seg.to - .2) / .14)), pre: `translate3d(${p.x + (1 - i) * W * .95 - z * W * .95}px,${p.y}px,${-(Math.abs(1 - i) + z) * 500}px) rotateY(${(1 - i) * -58 + z * 58}deg)` });
+    });
+    apps.push(a); return a;
+  };
+  const words = L.mail.text, cut = words.indexOf("Want"), first = live(words, C.mail.words);
+  const again = words.slice(cut).split(" "), step = (C.redo[3] - C.redo[1]) / again.length; let n0 = cut;
+  const more = again.flatMap((w, i) => { const a = n0; n0 += w.length + (i < again.length - 1 ? 1 : 0); return [[C.redo[1] + i * step, a], [C.redo[1] + i * step + .12, n0]]; });
+  const pad = V ? 46 : 60;
+  const mail = App(C.mail, `<div class="row"><span>To</span>Nora</div><div class="row"><span>Subject</span>Your photos</div><div class="txt type" style="margin:34px ${V ? pad : 200}px 0 ${pad}px;font-size:${TX}px;line-height:1.3"></div>`, { title: "New message", points: [...first, [C.redo[0], words.length], ...more] });
+  mail.z = (t) => at(t, C.redo[0] - .4, .65, io) * (1 - at(t, C.redo[3] + .02, .3, io) * .6);
+  App(C.notes, `<div style="padding:38px ${pad}px 0;font-size:${TX * 1.15}px;font-weight:800;letter-spacing:-.03em">Saturday</div>${["Water the plants", "Call the bakery"].map((x) => `<div style="display:flex;align-items:center;gap:22px;margin:26px ${pad}px 0;font-size:44px;color:#9a8b90;text-decoration:line-through"><svg width="46" height="46" viewBox="0 0 46 46"><circle cx="23" cy="23" r="22" fill="#ff9a1a"/><path d="M13 24l7 7 13-15" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>${x}</div>`).join("")}<div style="display:flex;gap:22px;margin:26px ${pad}px 0"><svg style="flex:none;margin-top:${TX * .32}px" width="46" height="46"><circle cx="23" cy="23" r="21" fill="none" stroke="#1f0a1244" stroke-width="4"/></svg><div class="txt type" style="flex:1;font-size:${TX}px;line-height:1.3"></div></div>`, { title: "Notes" });
+  const talkTo = (name, ini, color, msgs, dir = "") => `<div style="padding:34px ${pad}px 0"><div style="display:flex;align-items:center;gap:20px;font-size:40px;font-weight:700;margin-bottom:30px"><div style="width:76px;height:76px;border-radius:50%;background:${color};color:#fff;display:flex;align-items:center;justify-content:center;font-size:36px">${ini}</div>${name}</div>${msgs.map(([m, me]) => `<div class="bub" style="margin-bottom:18px;${me ? "margin-left:auto;background:#1f0a12;color:#fff" : ""}">${m}</div>`).join("")}</div><div class="txt type" style="position:absolute;left:32px;right:32px;bottom:32px;padding:26px 34px;border:3px solid #1f0a12;border-radius:44px;font-size:${TX}px;line-height:1.3;min-height:${TX * 2.6 + 58}px"></div>`;
+  App(C.chat, talkTo("Leo", "L", "#ff7a1f", V ? [["Soup's on!", 0], ["Five minutes", 1], ["Come on in", 0]] : [["Soup's on!", 0], ["Five minutes", 1]]), { title: "Chat" });
+  const cs = V ? 40 : 42, k1 = "#ff8fa8", k2 = "#ffc82e", ln = (n, s) => `<div><b style="color:#ffffff40">${String(n).padStart(2)}  </b>${s}</div>`;
+  App(C.code, `<div class="code" style="padding:34px 34px;font-size:${cs}px">${ln(1, `<b style="color:${k1}">async function</b> <b style="color:${k2}">load</b>(url) {`)}<div style="display:flex"><b style="color:#ffffff40"> 2  </b><span style="color:#ffb08a">  // </span><div class="type" style="color:#ffb08a;white-space:pre-wrap;flex:1"></div></div>${ln(V ? 4 : 3, `  <b style="color:${k1}">let</b> tries = <b style="color:${k2}">0</b>`)}${ln(V ? 5 : 4, `  <b style="color:${k1}">while</b> (tries++ &lt; <b style="color:${k2}">3</b>) {`)}${ln(V ? 6 : 5, `    <b style="color:${k1}">const</b> r = <b style="color:${k1}">await</b> get(url)`)}${ln(V ? 7 : 6, `    <b style="color:${k1}">if</b> (r.ok) <b style="color:${k1}">return</b> r`)}${ln(V ? 8 : 7, `  }`)}${ln(V ? 9 : 8, `  <b style="color:${k2}">showError</b>()`)}${ln(V ? 10 : 9, `}`)}</div>`, { title: "load.js", dark: true, size: cs });
+  App(C.es, talkTo("Lucía", "L", "#ff3d72", [["¿Qué día te va bien?", 0]]), { title: "Chat" });
+  App(C.hi, talkTo("माँ", "म", "#ffa01f", [["बेटा, कब आओगे?", 0]]), { title: "Chat", whole: true });
+  const [, notes, chat, code, es, hi] = apps;
+
+  { // In any app: the four of them together.
+    const S = scene(), mini = [mail, notes, chat, code].map((a, i) => { const w = a.w.cloneNode(true); w.style.cssText += ";transform:none;opacity:1;visibility:visible"; S.appendChild(w); return w; }), done = [C.mail, C.notes, C.chat, C.code];
+    [mail, notes, chat, code].forEach((a, i) => { const el = mini[i].querySelector(".type"); el.textContent = L[done[i].id].text; });
+    draw.push((t) => {
+      if (!show(S, t >= C.wall && t < C.auto + .35)) return; const z = at(t, C.auto, .3, inn);
+      mini.forEach((w, i) => { const p = pop(t, C.wall + i * .06, 9, 10), [x, y] = P.four[i]; put(w, { x: lerp(P.dock[0], x, p), y: lerp(P.dock[1], y, p) - z * H * .4, s: lerp(1, P.fours, Math.min(1.1, p)), r: [-2, 2, 1.5, -1.5][i] * p, o: 1 - z }); });
+    });
+  }
+  { // Auto language: the app's own setting.
+    const S = scene(), sc = P.setting, c = html(`<div class="e win" style="width:560px;padding:34px 40px 36px;border-radius:30px"><div style="display:flex;justify-content:space-between;align-items:center;font-size:23px;font-weight:600">I'm speaking<div class="sel" style="position:relative;width:166px;height:54px;border:2px solid #cfcfcf;border-radius:14px;overflow:hidden;font-size:21px"><div class="roll" style="position:absolute;left:18px;top:0;line-height:50px"><div>English</div><div>Auto</div></div><svg style="position:absolute;right:16px;top:21px" width="15" height="9" viewBox="0 0 10 6"><path d="M1 1l4 4 4-4" fill="none" stroke="#666" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div><div class="set" style="display:flex;flex-wrap:wrap;gap:13px;margin-top:28px">${["English", "French", "Spanish", "German", "Hindi", "Italian"].map((x) => `<div class="chip" style="height:60px;padding:0 26px;font-size:25px">${x}</div>`).join("")}</div><div style="margin-top:24px;font-size:19px;line-height:1.4;color:#666">Tick the languages you speak.<br>Use one language per dictation.</div></div>`, S);
+    const roll = c.querySelector(".roll"), sel = c.querySelector(".sel"), chips = [...c.querySelectorAll(".chip")], on = [0, 2, 4];
+    draw.push((t) => {
+      if (!show(S, t >= C.auto && t < C.es.from + .35)) return; const i = pop(t, C.auto, 8, 9), z = at(t, C.es.from, .3, inn);
+      put(c, { x: P.card[0], y: P.card[1] + (1 - i) * H * .7 - z * H * .5, s: sc * (1 + .04 * at(t, C.guess, .4, io)), r: (1 - i) * 8, o: clamp((t - C.auto) / .1) * (1 - z) });
+      roll.style.transform = `translateY(${-50 * at(t, C.select, .25, io)}px)`; sel.style.borderColor = t > C.select && t < C.tick ? "#1f0a12" : "#cfcfcf";
+      chips.forEach((e, k) => { const j = on.indexOf(k), a = C.tick + j * .16, p = j < 0 ? 0 : at(t, a, .1), scan = t > C.guess && j >= 0 ? Math.max(0, Math.cos((t - C.guess) * 12 - j * 2.1)) * (1 - z) : 0; e.style.background = `rgb(${mix([255, 255, 255], [31, 10, 18], p)})`; e.style.color = p > .5 ? "#fff" : "#1f0a12"; e.style.transform = `scale(${1 + (j < 0 ? 0 : .16 * hit(t, a, 9)) + .08 * scan})`; e.style.boxShadow = scan > .02 ? `0 0 0 ${7 * scan}px #ff9a1a` : ""; });
+    });
+  }
+  { // All the languages, held still long enough to look at.
+    const S = scene(), all = window.PACKS.flatMap((p) => p.languages).sort((a, b) => a.name.localeCompare(b.name)), box = html(`<div class="e" style="width:${P.langs[2]}px;display:flex;flex-wrap:wrap;justify-content:center;gap:${P.langs[4]}px">${all.map((l) => `<div class="chip" style="height:${P.langs[3] * 1.62}px;padding:0 ${P.langs[3] * .55}px;font-size:${P.langs[3]}px;border:0;box-shadow:0 6px 16px #7d2d0c2e">${l.native}</div>`).join("")}</div>`, S), chips = [...box.children];
+    const mid = chips.map((c) => [c.offsetLeft + c.offsetWidth / 2 - box.offsetWidth / 2, c.offsetTop + c.offsetHeight / 2 - box.offsetHeight / 2]);
+    draw.push((t) => {
+      if (!show(S, t >= C.many && t < C.wifi + .3)) return; const z = at(t, C.wifi, .28, inn);
+      put(box, { x: P.langs[0], y: P.langs[1], s: 1 + .5 * z, o: 1 - z });
+      chips.forEach((c, i) => { const d = Math.hypot(...mid[i]) / 900, p = pop(t, C.many + d * .4, 11, 13), glow = clamp(1 - Math.abs((t - C.many - .55) * 1.5 - d * 1.1) * 7); c.style.transform = `scale(${Math.max(0, p) * (1 + .07 * glow)})`; c.style.opacity = p > 0 ? 1 : 0; c.style.background = `rgb(${mix([255, 255, 255], [255, 214, 90], glow)})`; });
+    });
+  }
+  { // A night flight, Wi-Fi off, still typing.
+    const S = scene(), [px, py, pw, ph] = P.plane, g = paper(S), text = "Landing at six. Save me some cake!", box = html(`<div class="e win" style="width:${P.seat[2]}px;height:${P.seat[3]}px"><div class="bar" style="justify-content:flex-end;padding-right:34px"><i></i><i></i><i></i><svg width="66" height="54" viewBox="0 0 66 54" fill="none" stroke-width="6" stroke-linecap="round"><g class="arcs" stroke="#1f0a12"><path d="M8 21a36 36 0 0 1 50 0"/><path d="M18 32a22 22 0 0 1 30 0"/><circle cx="33" cy="43" r="3" fill="#1f0a12"/></g><path class="cut" d="M12 6l42 42" stroke="#fff" stroke-width="16"/><path class="cut" d="M12 6l42 42" stroke="#e03c1f"/></svg></div><div class="txt type" style="margin:30px 44px;font-size:${TX}px;line-height:1.28"></div></div>`, S);
+    const t0 = L.wifi.words[2][1], ty = Typed(box.querySelector(".type"), text, live(text, text.split(" ").map((_, i) => t0 + i * .13)), TX), cuts = [...box.querySelectorAll(".cut")], arcs = box.querySelector(".arcs"), caret = html(`<div class="e" style="width:8px;height:${TX * 1.16}px;border-radius:4px;background:${PEN}"></div>`, box);
+    draw.push((t) => {
+      if (!show(S, t >= C.wifi && t < C.mac + .3)) return; const i = pop(t, C.wifi, 7, 7), z = at(t, C.mac, .28, inn);
+      S.style.transform = `translateX(${(1 - i) * W * .8 - z * W}px)`; g.clearRect(0, 0, W, H);
+      const u = t - C.wifi, rr = (a, r) => { g.beginPath(); g.roundRect(px - pw / 2 - a, py - ph / 2 - a, pw + 2 * a, ph + 2 * a, r + a); };
+      g.fillStyle = "#f3d9cb"; rr(54, pw * .42); g.fill(); g.fillStyle = "#c99a8c"; rr(22, pw * .42); g.fill(); g.save(); rr(0, pw * .42); g.clip();
+      const sky = g.createLinearGradient(0, py - ph / 2, 0, py + ph / 2); [["#46204a", 0], ["#c23a5e", .38], ["#ff7a3a", .66], ["#ffd45a", 1]].forEach(([c, o]) => sky.addColorStop(o, o === 0 ? "#5a1838" : c)); g.fillStyle = sky; g.fillRect(px - pw, py - ph, pw * 2, ph * 2);
+      g.fillStyle = "#fff1c4"; g.beginPath(); g.arc(px + pw * .12, py + ph * .16, pw * .13, 0, 7); g.fill();
+      for (let l = 0; l < 3; l++) { g.fillStyle = ["#ffb48acc", "#ffd9bfe6", "#fff4ea"][l]; for (let k = 0; k < 6; k++) { const s = pw * (.2 + .1 * l), x = px - pw * .9 + (((k * .42 + R(k + l * 9) * .3 - u * (.16 + .16 * l)) % 2.1 + 2.1) % 2.1) * pw, y = py + ph * (.27 + .12 * l) + R(k + l) * 26; [[0, 0, 1], [-.8, .3, .7], [.8, .28, .75], [1.5, .5, .5], [-1.5, .5, .5]].forEach(([a, b, c]) => { g.beginPath(); g.arc(x + a * s * .6, y + b * s * .6, s * .5 * c, 0, 7); g.fill(); }); } } g.restore();
+      put(box, { x: P.seat[0], y: P.seat[1] + 10 * Math.sin(u * 2.2) }); ty.draw(t); const s = ty.spot(t); put(caret, { x: s.x, y: s.y });
+      const cut = at(t, C.off, .2); cuts.forEach((c) => { c.style.strokeDasharray = 60; c.style.strokeDashoffset = 60 * (1 - cut); c.style.visibility = cut > 0 ? "" : "hidden"; }); arcs.style.opacity = lerp(1, .4, cut);
+    });
+  }
+  { // The voice stays inside the Mac.
+    const S = scene(), [mx, my, mw, mh] = P.mac, g = paper(S), pill = Pill(S, pillMoves(narr, [[C.mac, C.name + 1, C.name + 1]]));
+    draw.push((t) => {
+      if (!show(S, t >= C.mac && t < C.name + .3)) return; const i = pop(t, C.mac, 7.5, 7), z = at(t, C.name, .26, inn); S.style.transform = `translateY(${(1 - i) * H * .7 - z * H}px)`;
+      g.clearRect(0, 0, W, H); const l = mx - mw / 2, top = my - mh / 2, rr = (x, y, w, h, r, f) => { g.beginPath(); g.roundRect(x, y, w, h, r); g.fillStyle = f; g.fill(); };
+      const base = g.createLinearGradient(0, top + mh, 0, top + mh + 74); base.addColorStop(0, "#fff3e6"); base.addColorStop(1, "#e88f7e");
+      g.shadowColor = "#5a0b2455"; g.shadowBlur = 70; g.shadowOffsetY = 34; rr(l - 34, top - 34, mw + 68, mh + 60, 54, "#fff3e9"); g.shadowColor = "transparent"; rr(l - 86, top + mh + 20, mw + 172, 62, [10, 10, 40, 40], base); rr(mx - 100, top + mh + 20, 200, 18, [0, 0, 14, 14], "#d9a596");
+      g.save(); g.beginPath(); g.roundRect(l, top, mw, mh, 28); g.clip(); g.fillStyle = "#1f0a12"; g.fillRect(l, top, mw, mh);
+      const u = t - C.mac, v = narr(t), far = Math.hypot(mw, mh) / 2; for (let k = 8; k >= 0; k--) { const p = ((u * .75 + k / 9) % 1), r = p * far; g.strokeStyle = HOT[k % 5]; g.globalAlpha = (1 - p) * .95; g.lineWidth = 10 + 26 * (1 - p) * (.4 + v); g.beginPath(); for (let a = 0; a <= 72; a++) { const an = a / 72 * 6.2832, d = r * (1 + .07 * v * Math.sin(an * 8 + u * 11 + k)); g.lineTo(mx + Math.cos(an) * d, my + Math.sin(an) * d); } g.closePath(); g.stroke(); } g.globalAlpha = 1; g.restore();
+      pill(t, { x: mx, y: my, s: P.big[2] * .72, still: true });
+    });
+  }
+  { // Hello.
+    const S = scene(), g = paper(S), box = html(`<div class="e"></div>`, S); box.innerHTML = window.ICONSVG; const svg = box.firstElementChild; svg.setAttribute("width", P.icon[2]); svg.setAttribute("height", P.icon[2]); svg.style.cssText = "display:block;filter:drop-shadow(0 34px 44px #7d2d0c59)";
+    const mouths = [...svg.querySelectorAll("path")].filter((p) => p.getAttribute("d").startsWith("M330 392")), tongue = svg.querySelector("ellipse");
+    const jaw = (o) => { const b = lerp(505, 655, o), k = (b - 392) / 218; mouths.forEach((p) => p.setAttribute("d", `M330 392 C330 362 352 350 380 357 C466 376 558 376 644 357 C672 350 694 362 694 392 C694 ${392 + 136 * k} 618 ${b} 512 ${b} C406 ${b} 330 ${392 + 136 * k} 330 392 Z`)); tongue.setAttribute("transform", `translate(0 ${b - 602})`); };
+    const name = html(`<div class="e" style="font-size:${P.name[2]}px;font-weight:850;letter-spacing:-.05em;line-height:1;white-space:nowrap">${NAME}</div>`, S); if (name.offsetWidth > P.name[3]) name.style.fontSize = P.name[2] * P.name[3] / name.offsetWidth + "px";
+    const tags = P.tags.map(([x, y, w], i) => [Key(S, w, 150, ["Free", "Open source", "GitHub"][i], .36), x, y]), spec = html(`<div class="e" style="font-size:40px;font-weight:650;letter-spacing:-.01em;white-space:nowrap">Apple Silicon Macs · macOS 13 or later</div>`, S);
+    draw.push((t) => {
+      if (!show(S, t >= C.name && t < D)) return; const z = at(t, C.loop - .2, .42, inn), [ix, iy] = P.icon, f = at(t, C.name, C.icon - C.name, inn), q = hit(t, C.icon, 6) * Math.cos((t - C.icon) * 22), v = narr(t); jaw(clamp(v * 1.25));
+      S.style.opacity = z < 1 ? 1 : 0; S.style.transform = `translateY(${z * H * 1.05}px) rotate(${z * 14}deg)`; S.style.transformOrigin = `${P.wall[0]}px ${P.wall[1]}px`;
+      put(box, { x: ix, y: iy - (1 - f) * H * .8 - 18 * v, sx: 1 + .2 * q - .03 * v, sy: 1 - .2 * q + .05 * v, r: (1 - f) * -30 + 3 * Math.sin(t * 5) * (1 - Math.abs(q)) });
+      put(name, { x: P.name[0], y: P.name[1], s: 1 + .3 * (1 - pop(t, C.called, 9, 16)), o: clamp((t - C.called) / .05) });
+      tags.forEach(([k, x, y], i) => { const a = C.tags[i], d = at(t, a - .12, .12, inn), b = hit(t, a, 9) * Math.cos((t - a) * 26); k({ x, y: y - (1 - d) * 500, sx: 1 + .1 * b, sy: 1 - .1 * b, down: Math.max(0, b, i === 2 ? 1.2 * hit(t, C.github, 7) : 0), dark: i === 2 ? at(t, C.github, .08) : 0, o: d > 0 ? 1 : 0 }); });
+      put(spec, { x: P.spec[0], y: P.spec[1], o: at(t, C.tags[0] + .35, .25) });
+      g.clearRect(0, 0, W, H); ring(g, t, C.icon, { x: ix, y: iy, r: 1000, w: 90 }); ring(g, t, C.icon + .07, { x: ix, y: iy, r: 760, w: 50, color: "255,61,114" });
+    });
+  }
+
+  { // The pill, the caret, and the pulses that run from one to the other.
+    const S = scene(); S.style.zIndex = 2; const g = paper(S);
+    const caret = html(`<div class="e" style="width:10px;height:100px;border-radius:5px;background:${PEN}"></div>`, S), px = P.ctl + 262, py = P.ctly;
+    const starts = [C.mail, C.notes, C.chat, C.code, C.es, C.hi], segs = starts.map((s, i) => [i ? s.down - .1 : C.pill, s.up, Math.max(s.up, Math.min(s.up + .98, (starts[i + 1]?.down ?? C.many + .1) - .3))]);
+    const pill = Pill(S, pillMoves(heard, segs)), order = [mail, notes, chat, code, es, hi];
+    const pulses = order.flatMap((a) => (a === mail ? [...a.seg.words, ...again.map((_, i) => C.redo[1] + i * step)] : a.seg.words).map((w) => [w, a]));
+    const where = (t) => { // on the page while typing, in the air between apps
+      for (let i = 0; i < order.length; i++) {
+        const a = order[i], prev = order[i - 1], arrive = a.seg.from + .46;
+        const leave = i === 0 ? a.seg.from : prev.seg.to; if (t < leave) return null;
+        if (t < arrive) { if (i === 4) { if (t < a.seg.from) return null; } const s = i === 0 ? { x: px, y: py, h: 60 } : i === 4 ? { x: P.card[0], y: P.card[1], h: 60 } : prev.caret(leave), e = a.caret(arrive), p = io(clamp((t - Math.max(leave, i === 4 ? a.seg.from : 0)) / (arrive - Math.max(leave, i === 4 ? a.seg.from : 0)))); return { x: lerp(s.x, e.x, p), y: lerp(s.y, e.y, p) - Math.sin(p * Math.PI) * P.arc, h: lerp(s.h, e.h, p), fly: Math.sin(p * Math.PI) }; }
+        if (t < a.seg.to) return { ...a.caret(t), a, fly: 0, land: arrive };
+      } return null;
+    };
+    draw.push((t) => {
+      if (!show(S, t >= C.press && t < C.many + .1)) return; g.clearRect(0, 0, W, H);
+      const q = shrink(t); pill(t, { x: lerp(P.big[0], px, q), y: lerp(P.big[1], py, q), s: lerp(P.big[2], 2.3, q) });
+      for (const [w, a] of pulses) { const p = (t - w + .26) / .26; if (p <= 0 || p >= 1) continue; const e = a.caret(w), sx = px, sy = py - 40, mx = lerp(sx, e.x, .5) + (e.x < px ? 120 : -120), my = lerp(sy, e.y, .5); for (let k = 0; k < 16; k++) { const q = io(clamp(p - k * .028)), x = (1 - q) ** 2 * sx + 2 * q * (1 - q) * mx + q * q * e.x, y = (1 - q) ** 2 * sy + 2 * q * (1 - q) * my + q * q * e.y; g.globalAlpha = (1 - k / 16) * .9; g.fillStyle = HOT[(k >> 2) % 5]; g.beginPath(); g.arc(x, y, 15 * (1 - k / 18), 0, 7); g.fill(); } g.globalAlpha = 1; }
+      const c = where(t); if (!c || (t > C.wall && t < C.es.from)) { put(caret, { x: 0, y: 0, o: 0 }); return; }
+      if (c.fly) for (let k = 1; k < 22; k++) { const b = where(t - k * .008); if (!b || !b.fly) break; g.globalAlpha = .5 * (1 - k / 22); g.fillStyle = "#fff"; g.beginPath(); g.roundRect(b.x - 9, b.y - b.h * .42, 18, b.h * .84, 9); g.fill(); } g.globalAlpha = 1;
+      const typing = c.a && c.a.seg.words.some((w) => t > w - .05 && t < w + .3), blink = c.fly || typing || t < (c.land ?? 0) + .3 || (t * 1.9) % 1 < .6 ? 1 : 0;
+      put(caret, { x: c.x, y: c.y, sx: 1 + .8 * hit(t, c.land ?? 1e9, 9) + (c.fly ? .5 : 0), sy: c.h / 100 * (1 + .35 * hit(t, c.land ?? 1e9, 9) * Math.cos((t - (c.land ?? 0)) * 22)), r: c.fly * 24, o: blink }); caret.style.background = c.fly > .1 ? "#fff" : PEN;
+      if (c.land) { ring(g, t, c.land, { x: c.x, y: c.y, r: 190, w: 26, color: "255,61,114", d: .4 }); }
+    });
+  }
+
+  { // Captions: a dark label whose words light up as they are said.
+    const slab = (toks, ts, a, b, { x, y, f, max, spin }) => {
+      const e = html(`<div class="e cap" style="font-size:${f}px;max-width:${max}px">${toks.map((w) => `<span>${w}</span>`).join(" ")}</div>`, over), sp = [...e.children];
+      draw.push((t0) => { const t = t0 >= C.loop && a < 1.6 ? t0 - D : t0; if (!show(e, t >= a && t < b)) return; const p = pop(t, a, 13, 17), z = at(t, b - .08, .08, inn); put(e, { x, y: y + (1 - Math.min(1, p)) * 34, s: lerp(.7, 1, p) - .12 * z, o: clamp((t - a) / .05) * (1 - z), r: (1 - p) * -3 });
+        if (spin) { const u = clamp((t - a) / .42), n = Math.floor(u * 7); sp[0].textContent = u < 1 ? spin[n % spin.length] : toks[0]; sp[0].style.color = u < 1 ? "#ffffff8c" : "#ffd02e"; return; }
+        sp.forEach((s, i) => { const on = t >= ts[i], now = on && t < (ts[i + 1] ?? b); s.style.color = now ? "#ffd02e" : on ? "#fff" : "#ffffff52"; }); });
+    };
+    const cap = (id, { from, to, n = V ? 17 : 12, ...o } = {}) => {
+      const toks = L[id].text.split(" "), ts = L[id].words.map(([, a]) => a - .03), ch = [[]];
+      toks.forEach((w, i) => { const c = ch.at(-1); if (c.length && (c.map((k) => toks[k]).join(" ").length + w.length + 1 > n || /[?!.]$/.test(toks[c.at(-1)]))) ch.push([i]); else c.push(i); });
+      ch.forEach((c, k) => slab(c.map((i) => toks[i]), c.map((i) => ts[i]), k ? ts[c[0]] - .03 : from ?? ts[c[0]] - .08, ch[k + 1] ? ts[ch[k + 1][0]] - .03 : to ?? L[id].end + .14, { ...P.cap, ...o }));
+    };
+    const tag = (word, s, spin, to = s.to) => slab([word], [0], spin ? s.down : s.from + .12, to, { ...P.cap, f: P.cap.f * 1.05, spin });
+    cap("hook", { from: -.07, to: C.press - .06, n: 13, ...P.hook }); cap("press", { to: C.mail.words[0] - .35, ...P.low });
+    tag("Mail", { from: C.mail.words[0] - .32, to: C.redo[0] - .02 }); cap("live", { to: C.notes.from, ...P.live }); tag("Notes", C.notes); tag("Chat", C.chat); tag("Code", C.code);
+    cap("any", { to: C.auto + .02 }); cap("auto", { to: C.es.from }); const roll = ["English", "Hindi", "Spanish"]; tag("Spanish", C.es, roll); tag("Hindi", C.hi, [...roll].reverse());
+    { const k = window.PACKS.flatMap((p) => p.languages).length; slab([String(k), "languages"], [C.many, L.many.words[1][1]], C.many + .08, C.wifi, { ...P.cap, f: P.cap.f * 1.1 }); }
+    cap("wifi", { to: C.mac }); cap("mac", { to: C.name }); cap("loop", { to: D - .08, ...P.last });
+  }
+  draw.push((t) => { let x = 0, y = 0, r = 0; for (const [a, m] of C.shakes) if (t >= a && t < a + .6) { const u = t - a, k = m * Math.exp(-9 * u); x += k * Math.sin(u * 71 + a); y += k * Math.cos(u * 83 + a * 2); r += k * .025 * Math.sin(u * 61); } cam.style.transform = `translate(${x}px,${y}px) rotate(${r}deg)`; });
+}
+window.init = async () => {
+  W = innerWidth; H = innerHeight; V = H > W; L = window.TL.lines; NAME = window.TL.name; D = window.TL.duration; C = makeCues(window.TL); cam = document.getElementById("cam"); over = document.getElementById("over");
+  // Vertical keeps everything that matters between x 50 and 945, y 235 and 1530, clear of the apps' own buttons.
+  P = V ? { wall: [540, 960], trio: [[340, 800], [654, 800], [497, 1120]], ctl: 465, ctly: 1440, big: [497, 1410, 3.7], win: [880, 880], dock: [497, 850], focus: [470, 960], text: 68, arc: 260,
+      four: [[270, 640], [722, 640], [270, 1090], [722, 1090]], fours: .49, setting: 1.56, card: [497, 830], langs: [497, 972, 895, 34, 9], plane: [497, 700, 400, 540], seat: [497, 1290, 860, 330], mac: [497, 890, 690, 560],
+      icon: [497, 600, 640], name: [497, 985, 230, 860], tags: [[205, 1215, 250], [600, 1215, 510], [497, 1385, 420]], spec: [497, 1500], cap: { x: 497, y: 312, f: 96, max: 890 }, hook: { y: 430, f: 124 }, last: { y: 430 } }
+    : { wall: [960, 540], trio: [[520, 640], [840, 640], [1420, 640]], ctl: 1230, ctly: 985, big: [960, 915, 3.7], win: [1160, 760], dock: [1270, 470], focus: [1240, 500], text: 68, arc: 220,
+      four: [[985, 285], [1575, 285], [985, 690], [1575, 690]], fours: .49, setting: 1.62, card: [1270, 500], langs: [1240, 540, 1240, 38, 10], plane: [1010, 480, 430, 600], seat: [1470, 640, 740, 330], mac: [1270, 480, 900, 580],
+      icon: [500, 520, 760], name: [1330, 330, 260, 980], tags: [[990, 590, 260], [1420, 590, 540], [1330, 770, 440]], spec: [1330, 920], cap: { x: 345, y: 500, f: 92, max: 570 }, low: { y: 210 }, live: { y: 890 }, hook: { x: 960, y: 190, f: 130, max: 1500 }, last: { x: 960, y: 190, f: 120, max: 1600 } };
+  await document.fonts.ready; build();
+};
+window.seek = (t) => draw.forEach((f) => f(t));
+</script>

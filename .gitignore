@@ -8,3 +8,5 @@ src-tauri/resources/*.bin
 design/icons-v*/
 marketing/viral-*.mp4
 marketing/video.mp4
+marketing/tinytalk-*.mp4
+marketing/viral*

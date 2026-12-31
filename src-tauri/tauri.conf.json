@@ -30,7 +30,7 @@
       {
         "label": "overlay",
         "url": "overlay.html",
-        "width": 440,
+        "width": 520,
         "height": 90,
         "visible": false,
         "decorations": false,
