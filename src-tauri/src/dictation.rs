@@ -75,12 +75,16 @@ pub fn start(app: &AppHandle) {
         if app.state::<App>().restart.swap(false, Ordering::Relaxed) {
             return start(&app);
         }
-        let _ = app.emit("dictation", json!({ "state": "idle" }));
+        if message.is_none() {
+            let _ = app.emit("dictation", json!({ "state": "idle" }));
+        }
         if let Some((state, text)) = message {
             show(&app);
             let _ = app.emit("dictation", json!({ "state": state, "text": text }));
             std::thread::sleep(Duration::from_millis(hold));
+            let _ = app.emit("dictation", json!({ "state": "idle" }));
         }
+        std::thread::sleep(Duration::from_millis(220)); // it shrinks away
         if LATEST.load(Ordering::Relaxed) == number {
             if let Some(w) = app.get_webview_window("overlay") {
                 let _ = w.hide();
