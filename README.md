@@ -31,8 +31,12 @@ curl -fsSL https://raw.githubusercontent.com/akash-wt/tinytalk/main/install.sh |
 **Or by hand:**
 
 1. Download [TinyTalk.dmg](https://github.com/akash-wt/tinytalk/releases/latest/download/TinyTalk.dmg), open it, and drag **TinyTalk** into **Applications**.
-2. Open TinyTalk. macOS warns you because the app isn't notarized by Apple. Close the warning.
-3. Go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway**.
+2. Open TinyTalk. macOS says **"Not Opened"** because the app isn't notarized by Apple. Click **Done**.
+3. Go to **System Settings > Privacy & Security**, scroll down, click **Open Anyway**, and confirm.
+
+<div align="center">
+<img src="docs/open.gif" width="560" alt="Animation: click Done, open System Settings, Privacy and Security, click Open Anyway, then confirm with Touch ID or password">
+</div>
 
 ## Allow typing
 
@@ -84,7 +88,7 @@ cargo install tauri-cli --version "^2" --locked
 cd src-tauri && cargo tauri build
 ```
 
-The DMG is written to `target/release/bundle/dmg/`. Run the tests with `cargo test --release`. After a rebuild, macOS may ask you to allow typing again.
+The DMG is written to `target/release/bundle/dmg/`. The released one is packed with [`scripts/make-dmg.sh`](scripts/make-dmg.sh), which adds the steps above. Run the tests with `cargo test --release`. After a rebuild, macOS may ask you to allow typing again.
 
 </details>
 

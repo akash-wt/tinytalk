@@ -1,0 +1,68 @@
+<!doctype html><meta charset="utf-8">
+<!-- docs/open.gif: how to open the app the first time. Render with ./open.sh -->
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:960px;height:720px;overflow:hidden;background:#FFB02E;font:16px -apple-system,"SF Pro Text",sans-serif;color:#1c1214;-webkit-font-smoothing:antialiased}
+#cap{position:absolute;left:0;right:0;top:44px;height:64px;display:flex;justify-content:center;align-items:center;gap:18px;font:700 38px -apple-system,"SF Pro Display",sans-serif;letter-spacing:-.6px}
+#cap i{font-style:normal;flex:none;width:56px;height:56px;border-radius:50%;background:#1c1214;color:#FFC94A;display:grid;place-items:center;font-size:30px}
+.sc{position:absolute;left:0;right:0;top:140px;bottom:0;display:grid;place-items:center;padding-bottom:36px}
+.box{background:#fff;border-radius:26px;box-shadow:0 18px 40px #7a350040}
+.dlg{width:400px;padding:30px}
+.dlg h2{font-size:22px;margin:18px 0 10px}.dlg p{line-height:1.4;color:#55494b;font-size:17px;margin-bottom:22px}
+.b{height:48px;border-radius:24px;display:grid;place-items:center;font-size:18px;font-weight:600;background:#ece8e6;margin-top:10px}
+.warn{width:64px;height:64px;border-radius:15px;background:#3a3436;display:grid;place-items:center;font-size:38px;color:#FFC94A;font-weight:800}
+.set{width:800px;height:480px;display:flex;overflow:hidden}
+.side{width:236px;background:#f4f0ee;padding:58px 14px 0;position:relative}
+.side:before{content:"";position:absolute;left:20px;top:20px;width:13px;height:13px;border-radius:50%;background:#ff5f57;box-shadow:21px 0 #febc2e,42px 0 #28c840}
+.side div{height:40px;border-radius:10px;padding:0 12px;display:flex;align-items:center;font-size:16px;color:#6d6163}
+.side .on{background:#1677ff;color:#fff;font-weight:600}
+.main{flex:1;overflow:hidden;position:relative}
+.main h2{position:absolute;z-index:1;top:0;left:0;right:0;padding:18px 28px;font-size:20px;background:#fff}
+#list{padding:70px 28px 0}
+.row{height:56px;border-radius:12px;background:#f6f3f1;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-size:16px;color:#55494b}
+.row b{font-weight:400;color:#a5999b}
+#sec{font-weight:700;font-size:18px;margin:26px 0 12px}
+#blk{border-radius:14px;padding:20px;background:#f6f3f1;font-size:16.5px;line-height:1.4;display:flex;gap:18px;align-items:center}
+#blk .b{margin:0;flex:none;padding:0 20px;height:44px;background:#e2dcd9;font-size:16px}
+#touch{width:84px;height:84px;margin:0 auto}
+#s3 .dlg{text-align:center}
+#field{height:46px;border-radius:12px;border:2px solid #e2dcd9;display:flex;align-items:center;padding:0 16px;font-size:26px;letter-spacing:4px}
+#s4 .in{text-align:center}#s4 img{width:250px;display:block;margin:0 auto 26px}
+#s4 p{font-size:24px;font-weight:500}
+#cur{position:absolute;left:0;top:0;width:40px;z-index:9}
+#rip{position:absolute;width:80px;height:80px;margin:-40px;border-radius:50%;border:6px solid #ff3d6e;z-index:8}
+</style>
+<div id="cap"><i id="n"></i><span id="ct"></span></div>
+<div class="sc" id="s1"><div class="box dlg"><div class="warn">!</div><h2>“TinyTalk.app” Not Opened</h2><p>Apple could not verify “TinyTalk.app” is free of malware.</p><div class="b">Move to Trash</div><div class="b" id="done">Done</div></div></div>
+<div class="sc" id="s2"><div class="box set"><div class="side"><div>General</div><div>Appearance</div><div>Menu Bar</div><div class="on">Privacy &amp; Security</div><div>Notifications</div><div>Sound</div></div>
+<div class="main"><h2>Privacy &amp; Security</h2><div id="list"><div class="row">Location Services <b>›</b></div><div class="row">Calendars <b>›</b></div><div class="row">Contacts <b>›</b></div><div class="row">Files &amp; Folders <b>›</b></div><div class="row">Microphone <b>›</b></div><div class="row">Camera <b>›</b></div><div class="row">Photos <b>›</b></div>
+<div id="sec">Security</div><div id="blk"><span>“TinyTalk.app” was blocked to protect your Mac.</span><div class="b" id="any">Open Anyway</div></div></div></div></div></div>
+<div class="sc" id="s3"><div class="box dlg"><svg id="touch" viewBox="0 0 48 48" fill="none" stroke="#ff3d6e" stroke-width="2.6" stroke-linecap="round"><path d="M10 18a16 16 0 0 1 28 0M8 27c0-10 7-16 16-16s16 7 16 16v4M13 36c2-3 2-6 2-9a9 9 0 0 1 18 0c0 5 0 8-1 11M19 40c2-4 3-8 3-13a2 2 0 0 1 4 0c0 6-1 10-2 14"/></svg><h2>Confirm it’s you</h2><p>Use Touch ID or type your Mac password.</p><div id="field"></div></div></div>
+<div class="sc" id="s4"><div class="in"><img id="ic"><p>Your Mac won’t ask again for this download.</p></div></div>
+<div id="rip"></div>
+<svg id="cur" viewBox="0 0 24 24"><path d="M4 2v17l4.6-4.2 3 6.8 3-1.300-3-6.700H18z" fill="#1c1214" stroke="#fff" stroke-width="1.500"/></svg>
+<script>
+const $=(i)=>document.getElementById(i),cl=(x)=>Math.min(1,Math.max(0,x)),ease=(x)=>{x=cl(x);return x*x*(3-2*x)},mix=(a,b,k)=>a+(b-a)*k;
+const C=[["1","Click Done"],["2","System Settings > Privacy & Security"],["3","Click Open Anyway"],["4","Confirm with Touch ID or password"],["✓","That’s it. TinyTalk opens!"]];
+const S=[["s1",0,3],["s2",3,8.2],["s3",8.2,10.8],["s4",10.8,13.6]];
+let P={};
+const mid=(e)=>{const r=e.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]};
+window.init=async()=>{$("ic").src=ICON;await $("ic").decode();await document.fonts.ready;
+  P.scroll=$("blk").offsetTop+$("blk").offsetHeight+30-$("list").parentNode.clientHeight;
+  const d=mid($("done")),a=mid($("any"));P.done=[d[0]+60,d[1]+6];P.any=[a[0]+48,a[1]+10-P.scroll]};
+window.seek=(t)=>{
+  const c=C[t<3?0:t<5.4?1:t<8.2?2:t<10.8?3:4];$("n").textContent=c[0];$("ct").textContent=c[1];
+  for(const[id,a,b]of S){const k=ease((t-a)/.3),on=t>=a&&t<b;$(id).style.visibility=on?"visible":"hidden";$(id).style.transform=a?`translateY(${mix(26,0,k)}px)`:""}
+  $("list").style.transform=`translateY(${-P.scroll*ease((t-3.900)/1.200)}px)`;
+  const st=[640,650];let p=st;
+  if(t<3)p=[mix(st[0],P.done[0],ease((t-1)/.8)),mix(st[1],P.done[1],ease((t-1)/.8))];
+  else if(t<8.2){const k=ease((t-5.7)/.9);p=[mix(P.done[0],P.any[0],k),mix(P.done[1],P.any[1],k)]}
+  const click=[2.3,7.1].find((x)=>t>=x-.1&&t<x+.6),k=click?cl((t-click)/.5):1;
+  $("cur").style.visibility=t<8.2?"visible":"hidden";$("cur").style.transform=`translate(${p[0]-6}px,${p[1]-3}px) scale(${click&&t<click+.12?.86:1})`;
+  $("rip").style.visibility=click&&t>=click&&k<1?"visible":"hidden";$("rip").style.left=p[0]+"px";$("rip").style.top=p[1]+"px";$("rip").style.transform=`scale(${mix(.3,1.100,k)})`;$("rip").style.borderWidth=mix(9,1,k)+"px";
+  const hot=(id,at)=>{const h=t>=at&&t<at+.9;$(id).style.background=h?"#ff3d6e":"";$(id).style.color=h?"#fff":""};hot("done",2.3);
+  $("any").style.background=t>=5.4?"#ff3d6e":"";$("any").style.color=t>=5.4?"#fff":"";
+  $("field").textContent="•".repeat(Math.round(cl((t-9)/1.100)*8));
+  const q=cl((t-10.8)/.5);$("ic").style.transform=`scale(${q<1?mix(.7,1,1-Math.pow(1-q,3))+.08*Math.sin(q*Math.PI):1})`;
+};
+</script>
