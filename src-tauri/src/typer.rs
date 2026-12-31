@@ -1,5 +1,6 @@
 //! Types text at the cursor while it is still being spoken, and fixes the newest words when they change.
-use crate::mac::{self, Place};
+use crate::mac::{self, Front, Place};
+use tauri::{AppHandle, Emitter};
 
 /// Corrections longer than this are left alone where the app can't tell us what is on screen.
 const MAX_UNCHECKED: usize = 200;
@@ -7,6 +8,8 @@ const MAX_UNCHECKED: usize = 200;
 /// Where the text goes: the real keyboard, or a fake one in the tests.
 pub trait Keyboard {
     type Spot: PartialEq;
+    /// Whether the app with the cursor may be typed into.
+    fn allowed(&self) -> bool;
     /// The app and field with the cursor, and how often the mouse was clicked.
     fn spot(&self) -> Self::Spot;
     /// The last `n` UTF-16 units before the cursor, if the app tells.
@@ -17,24 +20,32 @@ pub trait Keyboard {
     fn select(&self, n: usize) -> bool;
 }
 
-pub struct Mac;
+pub struct Mac(pub AppHandle);
+
+/// Our own window needs no permission: it is told what to do.
+fn us() -> bool {
+    Front::now().is_some_and(|f| f.is_us())
+}
 
 impl Keyboard for Mac {
     type Spot = Place;
+    fn allowed(&self) -> bool {
+        Front::now().is_some_and(|f| f.is_us() || f.allowed(false))
+    }
     fn spot(&self) -> Place {
-        Place::now()
+        Place::now(Front::now())
     }
     fn before_cursor(&self, n: usize) -> Option<String> {
-        mac::before_cursor(n)
+        if us() { None } else { mac::before_cursor(n) }
     }
     fn write(&self, text: &str) -> Result<(), String> {
-        mac::type_text(text)
+        if us() { self.0.emit_to("main", "type", (0, text)).map_err(|e| e.to_string()) } else { mac::type_text(text) }
     }
     fn erase(&self, characters: usize) -> Result<(), String> {
-        mac::erase(characters)
+        if us() { self.0.emit_to("main", "type", (characters, "")).map_err(|e| e.to_string()) } else { mac::erase(characters) }
     }
     fn select(&self, n: usize) -> bool {
-        mac::select_before_cursor(n)
+        !us() && mac::select_before_cursor(n)
     }
 }
 
@@ -54,11 +65,15 @@ impl<K: Keyboard> Typer<K> {
         Typer { keyboard, typed: String::new(), floor: 0, spot: None, lead: "" }
     }
 
-    /// Makes the text on screen read `text`, changing as little as possible.
-    pub fn set(&mut self, text: &str) -> Result<(), String> {
+    /// Makes the text on screen read `text`, changing as little as possible. False if the app now in front may not be
+    /// typed into.
+    pub fn set(&mut self, text: &str) -> Result<bool, String> {
         // Fewer words for a moment only means that the newest ones are being thought over.
         if text.is_empty() || self.typed.strip_prefix(self.lead).is_some_and(|t| t.starts_with(text)) {
-            return Ok(());
+            return Ok(true);
+        }
+        if !self.keyboard.allowed() {
+            return Ok(false);
         }
         let spot = self.keyboard.spot();
         if self.spot.as_ref() != Some(&spot) {
@@ -80,12 +95,12 @@ impl<K: Keyboard> Typer<K> {
             self.floor = text.len();
         }
         self.typed = text;
-        Ok(())
+        Ok(true)
     }
 
     /// Takes everything back that can be taken back.
     pub fn undo(&mut self) -> Result<(), String> {
-        if self.spot.as_ref() == Some(&self.keyboard.spot()) {
+        if self.keyboard.allowed() && self.spot.as_ref() == Some(&self.keyboard.spot()) {
             self.remove(&self.typed[self.floor..], false)?;
         }
         Ok(())
@@ -202,10 +217,14 @@ mod tests {
         spot: Cell<u32>,
         silent: bool,
         selected: Cell<usize>,
+        forbidden: Cell<bool>,
     }
 
     impl Keyboard for &Fake {
         type Spot = u32;
+        fn allowed(&self) -> bool {
+            !self.forbidden.get()
+        }
         fn spot(&self) -> u32 {
             self.spot.get()
         }
@@ -233,7 +252,7 @@ mod tests {
     fn after(start: &str, silent: bool, steps: &[&str]) -> String {
         let f = Fake { screen: RefCell::new(start.into()), silent, ..Default::default() };
         let mut t = Typer::new(&f);
-        steps.iter().for_each(|s| t.set(s).unwrap());
+        steps.iter().for_each(|s| assert!(t.set(s).unwrap()));
         f.screen.take()
     }
 
@@ -266,6 +285,19 @@ mod tests {
             let s = f.screen.take();
             assert!(s.starts_with(if own_typing { "one too (mine)" } else { "one too" }), "{s}");
         }
+    }
+
+    #[test]
+    fn waits_while_the_app_in_front_is_off_limits() {
+        let f = Fake::default();
+        let mut t = Typer::new(&f);
+        assert_eq!(t.set("one"), Ok(true));
+        f.forbidden.set(true);
+        assert_eq!(t.set("one two"), Ok(false));
+        t.undo().unwrap();
+        f.forbidden.set(false);
+        assert_eq!(t.set("one two three"), Ok(true));
+        assert_eq!(f.screen.take(), "one two three");
     }
 
     #[test]

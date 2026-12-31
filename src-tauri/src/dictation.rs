@@ -157,9 +157,13 @@ fn run(app: &AppHandle, control: Receiver<Control>) -> Result<Option<String>, St
         _ => return Err("Allow the microphone in System Settings.".into()),
     }
     // Ask once, before anything is said. Whoever doesn't want it gets the text on the clipboard from then on.
-    if !mac::can_type(false) && !app.state::<App>().asked.swap(true, Ordering::Relaxed) {
-        crate::ask_to_type(app);
-        return Err("Turn on TinyTalk in Accessibility, so it can type.".into());
+    let front = mac::Front::now();
+    if let Some(f) = front.as_ref().filter(|f| !f.is_us() && !f.allowed(false)) {
+        let key = if mac::asks_per_app() { f.id.clone() } else { None };
+        if app.state::<App>().asked.lock().insert(key) {
+            crate::ask_to_type(app, f.clone());
+            return Err(format!("Allow TinyTalk to type in {}, then try again.", f.name));
+        }
     }
     // The microphone opens before the model loads, so the first words are never lost.
     let (tx, rx) = channel();
@@ -174,7 +178,7 @@ fn run(app: &AppHandle, control: Receiver<Control>) -> Result<Option<String>, St
     let mut resampler = audio::Resampler::new(microphone.as_ref().map_or(48_000, |m| m.rate));
     let (mut samples, mut peak, mut unplugged) = (Vec::<f32>::new(), 0f32, false);
     // Without the permission to type, the text is collected and copied at the end.
-    let typer = mac::can_type(false).then(|| Mutex::new(Typer::new(Mac)));
+    let typer = front.is_some_and(|f| f.is_us() || f.allowed(false)).then(|| Mutex::new(Typer::new(Mac(app.clone()))));
     let cancelled = AtomicBool::new(false);
     let candidates = candidates(app);
     let detector = if candidates.len() > 1 { Some(detector(app)?) } else { None };
@@ -203,7 +207,7 @@ fn run(app: &AppHandle, control: Receiver<Control>) -> Result<Option<String>, St
             let only_final = !typer::one_key_per_character(&lang) && mac::before_cursor(1).is_none();
             let mut push = |block: &[f32]| {
                 match (live.push(block, only_final), &typer) {
-                    (Some(text), Some(typer)) if !cancelled.load(Ordering::Relaxed) => typer.lock().set(&text),
+                    (Some(text), Some(typer)) if !cancelled.load(Ordering::Relaxed) => typer.lock().set(&text).map(|_| ()),
                     _ => Ok(()),
                 }
             };
@@ -303,12 +307,15 @@ fn run(app: &AppHandle, control: Receiver<Control>) -> Result<Option<String>, St
         return Ok(Some("Didn't catch any speech.".into()));
     }
     *app.state::<App>().last_text.lock() = text.clone();
-    if let Some(typer) = &typer {
-        typer.lock().set(&text)?;
+    let typed = match &typer {
+        Some(t) => t.lock().set(&text)?,
+        None => false,
+    };
+    if typed {
         Ok(unplugged.then(|| "The microphone was disconnected.".into()))
     } else {
         copy(&text)?;
-        Ok(Some("Accessibility is off. Copied: press ⌘V.".into()))
+        Ok(Some("TinyTalk can't type here. Copied: press ⌘V.".into()))
     }
 }
 

@@ -36,7 +36,7 @@ It downloads the latest version, puts it in Applications, and opens it. Run it a
 Allow two things when TinyTalk asks:
 
 - **Microphone**, so it can hear you.
-- **Accessibility**, so it can type for you. Without it, your text is copied to the clipboard instead.
+- **Typing.** On macOS 27.3 or later, macOS asks once for each app you talk into, for example "allow TinyTalk to control Notes". On older versions, switch TinyTalk on in **System Settings > Privacy & Security > Accessibility**. If you don't allow it, your text is copied to the clipboard instead.
 
 Then click into any text field, hold **Control + Option + Space**, and talk.
 
@@ -44,7 +44,7 @@ Then click into any text field, hold **Control + Option + Space**, and talk.
 
 | Problem | Fix |
 |---|---|
-| It listens but doesn't type | Accessibility is off, which can happen after an update. Press your shortcut: TinyTalk asks for it and opens the right page. Switch **TinyTalk** on there. |
+| It listens but doesn't type | Press your shortcut again and allow TinyTalk when macOS asks. No question? Look in **System Settings > Privacy & Security > System & App Protection Override** (called **Accessibility** before macOS 27), choose TinyTalk, and add the app you want to type in. |
 | "TinyTalk.app is in use" when updating | Quit TinyTalk from its icon in the menu bar first. |
 | I can't find the app | It has no Dock icon. Look in the menu bar, at the top right of the screen. |
 
@@ -56,6 +56,12 @@ While you speak, the newest words may still change as the sentence becomes clear
 
 Speak more than one language? Choose **Auto** under "I'm speaking" and tick the languages you use. The app works out which one you are speaking, on your Mac. Use one language per dictation.
 
+## Privacy
+
+- Your voice is processed on your Mac. It is never uploaded or saved.
+- While you dictate, TinyTalk reads the few characters just before your cursor, where the app allows it. It uses them to add a missing space and to correct only its own words. They are not saved or sent anywhere.
+- macOS shows this in the menu bar, for example "TinyTalk accessed Notes". It should only appear for apps you dictate into.
+
 ## Build from source
 
 Needs Rust and Xcode (or its Command Line Tools).
@@ -66,7 +72,7 @@ cargo install tauri-cli --version "^2" --locked
 cd src-tauri && cargo tauri build
 ```
 
-macOS ties the Accessibility permission to each build, so grant it again after rebuilding. The DMG is written to `target/release/bundle/dmg/`. Run tests with `cargo test --release`.
+macOS may tie the permission to type to one build, so you may have to allow it again after rebuilding. The DMG is written to `target/release/bundle/dmg/`. Run tests with `cargo test --release`.
 
 ## Credits
 

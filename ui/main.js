@@ -152,6 +152,14 @@ $("autostart").onchange = (e) => act("set_autostart", { on: e.target.checked });
 listen("dictation", ({ payload: d }) => {
   document.body.classList.toggle("live", d.state === "starting" || d.state === "listening");
 });
+// Dictating into our own window: delete some characters, then insert text.
+listen("type", ({ payload: [erase, text] }) => {
+  const box = $("try");
+  if (document.activeElement !== box) return;
+  const before = [...box.value.slice(0, box.selectionStart)];
+  const start = before.slice(0, before.length - erase).join("").length;
+  box.setRangeText(text, start, box.selectionEnd, "end");
+});
 listen("download", async ({ payload: d }) => {
   if (!d.done) {
     progress.set(d.id, d.progress);

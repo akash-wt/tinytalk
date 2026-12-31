@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc,
@@ -71,9 +71,8 @@ struct App {
     /// What Auto heard last.
     last_language: Mutex<Option<String>>,
     shortcut_error: Mutex<Option<String>>,
-    /// We asked for the permission to type since the app started, and are waiting for the switch.
-    asked: AtomicBool,
-    waiting: AtomicBool,
+    /// The apps we asked permission for since we started (None: for all at once, before macOS 27.3).
+    asked: Mutex<HashSet<Option<String>>>,
 }
 
 impl App {
@@ -111,7 +110,8 @@ fn get_state(app: AppHandle, state: State<App>) -> Value {
         "shortcuts": SHORTCUTS.map(|(id, label)| json!({ "id": id, "label": label })),
         "packs": packs,
         "microphone": mac::microphone(),
-        "typing": mac::can_type(false),
+        // Where macOS asks for each app, there is nothing to set up beforehand.
+        "typing": mac::asks_per_app() || mac::trusted(None, false),
         "preferred": mac::preferred_languages(),
         "autostart": app.autolaunch().is_enabled().unwrap_or(false),
     })
@@ -258,36 +258,28 @@ fn allow_microphone() {
 }
 
 #[tauri::command]
-fn allow_typing(app: AppHandle) {
-    ask_to_type(&app);
+fn allow_typing() {
+    if !mac::trusted(None, true) {
+        open_settings("Privacy_Accessibility");
+    }
 }
 
-/// Asks for the permission to type, opens the page with the switch, and says when it is on.
-fn ask_to_type(app: &AppHandle) {
-    if mac::can_type(false) {
-        return;
-    }
+/// Has macOS ask whether we may type into this app, and says when the answer is yes.
+fn ask_to_type(app: &AppHandle, front: mac::Front) {
     let app = app.clone();
     std::thread::spawn(move || {
-        // The switch belongs to one exact build. After an update it can look on without working, so start over.
-        // This only removes our own entry.
-        let id = &app.config().identifier;
-        let _ = std::process::Command::new("/usr/bin/tccutil").args(["reset", "Accessibility", id]).output();
-        mac::can_type(true);
-        open_settings("Privacy_Accessibility");
-        // Only one of these waits at a time.
-        if app.state::<App>().waiting.swap(true, Ordering::Relaxed) {
-            return;
+        front.allowed(true);
+        if !mac::asks_per_app() {
+            open_settings("Privacy_Accessibility");
         }
         let asked = Instant::now();
-        while asked.elapsed() < Duration::from_secs(300) {
+        while asked.elapsed() < Duration::from_secs(180) {
             std::thread::sleep(Duration::from_millis(700));
-            if mac::can_type(false) {
-                dictation::tell(&app, "note", "TinyTalk can type now. Hold your keys and talk.", 3500);
-                break;
+            if front.allowed(false) {
+                dictation::tell(&app, "note", &format!("Ready to type in {}. Hold your keys and talk.", front.name), 3500);
+                return;
             }
         }
-        app.state::<App>().waiting.store(false, Ordering::Relaxed);
     });
 }
 
@@ -434,8 +426,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         last_text: Mutex::default(),
         last_language: Mutex::default(),
         shortcut_error: Mutex::default(),
-        asked: AtomicBool::default(),
-        waiting: AtomicBool::default(),
+        asked: Mutex::default(),
     });
     let _ = app.state::<App>().save();
 
@@ -461,7 +452,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     let shortcut_ok = register_shortcut(&handle).is_ok();
     preload(&handle);
-    if first_run || !shortcut_ok || mac::microphone() != "granted" || !mac::can_type(false) {
+    if first_run || !shortcut_ok || mac::microphone() != "granted" || !(mac::asks_per_app() || mac::trusted(None, false)) {
         show_main(&handle);
     }
     Ok(())

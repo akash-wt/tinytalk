@@ -17,12 +17,11 @@ use std::{ffi::c_void, sync::mpsc::channel, time::Duration};
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> u8;
-    fn AXUIElementCreateSystemWide() -> CFTypeRef;
+    fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
     fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
     fn AXUIElementCopyAttributeValue(element: CFTypeRef, name: CFStringRef, value: *mut CFTypeRef) -> i32;
     fn AXUIElementSetAttributeValue(element: CFTypeRef, name: CFStringRef, value: CFTypeRef) -> i32;
     fn AXUIElementCopyParameterizedAttributeValue(element: CFTypeRef, name: CFStringRef, parameter: CFTypeRef, value: *mut CFTypeRef) -> i32;
-    fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> i32;
     fn AXValueCreate(kind: u32, value: *const c_void) -> CFTypeRef;
     fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> u8;
     fn CGEventSourceCounterForEventType(state: i32, event: u32) -> u32;
@@ -30,16 +29,13 @@ unsafe extern "C" {
 
 const RANGE: u32 = 4; // kAXValueTypeCFRange
 
-/// The text field (or whatever else) that has the keyboard, and its app. None if the app doesn't tell.
-fn focused() -> Option<(CFType, i32)> {
+/// The text field (or whatever else) in this app that has the keyboard. None if the app doesn't tell.
+fn focused(pid: i32) -> Option<CFType> {
     unsafe {
-        let system = CFType::wrap_under_create_rule(AXUIElementCreateSystemWide());
+        let app = CFType::wrap_under_create_rule(AXUIElementCreateApplication(pid));
         // A hanging app must not hang us.
-        AXUIElementSetMessagingTimeout(system.as_CFTypeRef(), 0.15);
-        let element = attribute(&system, "AXFocusedUIElement")?;
-        let mut pid = 0;
-        AXUIElementGetPid(element.as_CFTypeRef(), &mut pid);
-        Some((element, pid))
+        AXUIElementSetMessagingTimeout(app.as_CFTypeRef(), 0.15);
+        attribute(&app, "AXFocusedUIElement")
     }
 }
 
@@ -54,8 +50,8 @@ fn attribute(element: &CFType, name: &str) -> Option<CFType> {
 /// Where the cursor is. Two equal places mean that the user didn't go elsewhere in between.
 #[derive(PartialEq)]
 pub struct Place {
-    field: Option<(CFType, i32)>,
-    front: i32,
+    front: Option<Front>,
+    field: Option<CFType>,
     clicks: u32,
 }
 
@@ -63,10 +59,11 @@ pub struct Place {
 unsafe impl Send for Place {}
 
 impl Place {
-    pub fn now() -> Place {
-        let front = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication().map_or(0, |a| a.processIdentifier());
+    /// `front` must be an app we may type into.
+    pub fn now(front: Option<Front>) -> Place {
+        let field = front.as_ref().and_then(|f| focused(f.pid));
         // left mouse button, counted by the hardware
-        Place { field: focused(), front, clicks: unsafe { CGEventSourceCounterForEventType(1, 1) } }
+        Place { front, field, clicks: unsafe { CGEventSourceCounterForEventType(1, 1) } }
     }
 }
 
@@ -86,7 +83,7 @@ fn range_value(range: CFRange) -> Option<CFType> {
 
 /// Selects the last `n` UTF-16 units before the cursor. False if the app didn't do it.
 pub fn select_before_cursor(n: usize) -> bool {
-    let Some((field, _)) = focused() else { return false };
+    let Some(field) = Front::now().and_then(|f| focused(f.pid)) else { return false };
     let Some(now) = selection(&field).filter(|r| r.length == 0 && r.location >= n as isize) else { return false };
     let (location, length) = (now.location - n as isize, n as isize);
     let Some(wanted) = range_value(CFRange { location, length }) else { return false };
@@ -96,7 +93,7 @@ pub fn select_before_cursor(n: usize) -> bool {
 
 /// The last `n` UTF-16 units before the cursor. None if the app doesn't tell.
 pub fn before_cursor(n: usize) -> Option<String> {
-    let (field, _) = focused()?;
+    let field = focused(Front::now()?.pid)?;
     let range = selection(&field)?;
     unsafe {
         let length = range.location.min(n as isize);
@@ -114,10 +111,55 @@ pub fn before_cursor(n: usize) -> Option<String> {
     }
 }
 
-/// Whether we may type into other apps. `prompt` also adds the app to the list in System Settings.
-pub fn can_type(prompt: bool) -> bool {
-    let key = CFString::new("AXTrustedCheckOptionPrompt");
-    let options = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::from(prompt).as_CFType())]);
+/// The app that has the keyboard.
+#[derive(Clone, PartialEq)]
+pub struct Front {
+    pub pid: i32,
+    /// Its bundle identifier; some tools have none.
+    pub id: Option<String>,
+    pub name: String,
+}
+
+impl Front {
+    pub fn now() -> Option<Front> {
+        let a = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        Some(Front {
+            pid: a.processIdentifier(),
+            id: a.bundleIdentifier().map(|s| s.to_string()),
+            name: a.localizedName().map_or("this app".into(), |s| s.to_string()),
+        })
+    }
+
+    pub fn is_us(&self) -> bool {
+        self.pid == std::process::id() as i32
+    }
+
+    /// Whether we may type into this app. With `ask`, macOS asks the user if not.
+    pub fn allowed(&self, ask: bool) -> bool {
+        trusted(self.id.as_deref(), ask)
+    }
+}
+
+/// Since macOS 27.3 the user allows each app separately. The key for that, None on older systems.
+fn target_key() -> Option<CFString> {
+    unsafe {
+        let p = libc::dlsym(libc::RTLD_DEFAULT, c"kAXTrustedCheckOptionTargetBundleIdentifier".as_ptr()) as *const CFStringRef;
+        (!p.is_null()).then(|| CFString::wrap_under_get_rule(*p))
+    }
+}
+
+/// Whether permission is given app by app, at the moment it is needed.
+pub fn asks_per_app() -> bool {
+    target_key().is_some()
+}
+
+/// Whether we may type into the app with this bundle identifier, or into apps at all.
+pub fn trusted(app: Option<&str>, ask: bool) -> bool {
+    let mut options = vec![(CFString::new("AXTrustedCheckOptionPrompt").as_CFType(), CFBoolean::from(ask).as_CFType())];
+    if let (Some(key), Some(app)) = (target_key(), app) {
+        options.push((key.as_CFType(), CFString::new(app).as_CFType()));
+    }
+    let options = CFDictionary::from_CFType_pairs(&options);
     unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef() as *const _) != 0 }
 }
 
